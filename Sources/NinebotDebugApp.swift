@@ -2,9 +2,16 @@ import SwiftUI
 
 @main
 struct NinebotDebugApp: App {
+    @StateObject private var model: AppModel
+
+    init() {
+        let model = AppModel()
+        _model = StateObject(wrappedValue: model)
+    }
+
     var body: some Scene {
         WindowGroup {
-            RootView()
+            RootView(model: model)
         }
     }
 }

@@ -107,32 +107,43 @@ final class AppModel: ObservableObject {
     private var otaMsPerPacket: Double = 0
     @Published var selfTestOK: Bool?
 
-    let client = VehicleBLEClient()
+    let client: VehicleBLEClient
     private let keyStore = PairingKeyStore()
     private var connectedDeviceID: UUID?
 
     private let disclaimerKey = "ninebot.disclaimer.accepted.v1"
 
     init() {
-        showDisclaimer = !UserDefaults.standard.bool(forKey: disclaimerKey)
+        let defaults = UserDefaults.standard
+        let lastID = defaults.string(forKey: "ninebot.lastDeviceID").flatMap(UUID.init(uuidString:))
+        let lastName = defaults.string(forKey: "ninebot.lastDeviceName") ?? ""
+        client = VehicleBLEClient(lastVehicleID: lastID, lastVehicleName: lastName)
+        lastDeviceID = lastID
+        lastDeviceName = lastName
+        showDisclaimer = !defaults.bool(forKey: disclaimerKey)
         client.onStatus = { [weak self] text in self?.status = text }
         client.onLog = { [weak self] text in self?.appendLog(text) }
-        client.onIdentity = { [weak self] identity in self?.handleIdentity(identity) }
+        client.onRestoredConnection = { [weak self] id, name in
+            guard let self, self.connectedDeviceID == nil else { return }
+            self.connectedDeviceID = id
+            self.deviceTitle = VehicleModelCatalog.displayName(name) ?? (name.isEmpty ? "Ninebot 车辆" : name)
+            self.deviceMeta = "正在恢复上次车辆的蓝牙连接"
+            self.status = "正在恢复蓝牙连接…"
+        }
+        client.onIdentity = { [weak self] id, identity in
+            guard let self, self.connectedDeviceID == id else { return }
+            self.handleIdentity(identity)
+        }
         client.onAuthenticated = { [weak self] in
             self?.authenticated = true
             self?.appendLog("[AUTH] Encryption2 认证成功")
         }
-        client.onDisconnected = { [weak self] reason in
-            self?.connected = false
-            self?.authenticated = false
-            self?.identity = nil
-            self?.mz3SpeedDisplay = nil
-            self?.lightingLoaded = false
-            self?.throttleLoaded = false
-            self?.throttleInputs = nil
-            self?.status = reason
-            self?.deviceMeta = "连接已断开"
-            self?.appendLog("[BLE] \(reason)")
+        client.onDisconnected = { [weak self] id, reason in
+            guard let self, self.connectedDeviceID == id else { return }
+            self.resetConnection()
+            self.status = reason
+            self.deviceMeta = "连接已断开"
+            self.appendLog("[BLE] \(reason)")
         }
         client.onScanUpdate = { [weak self] hits in
             self?.hits = hits
@@ -155,11 +166,6 @@ final class AppModel: ObservableObject {
         if let saved = UserDefaults.standard.string(forKey: "ninebot.profile"),
            let value = FirmwareProfile(rawValue: saved) {
             profile = value
-        }
-        if let saved = UserDefaults.standard.string(forKey: "ninebot.lastDeviceID"),
-           let uuid = UUID(uuidString: saved) {
-            lastDeviceID = uuid
-            lastDeviceName = UserDefaults.standard.string(forKey: "ninebot.lastDeviceName") ?? ""
         }
         refreshSavedKeys()
         Task { self.runSelfTest() }
@@ -190,7 +196,7 @@ final class AppModel: ObservableObject {
             return
         }
         showScanSheet = false
-        mz3SpeedDisplay = nil
+        resetConnection()
         connectedDeviceID = id
         deviceTitle = VehicleModelCatalog.displayName(lastDeviceName) ?? lastDeviceName
         deviceMeta = "\(lastDeviceName) · 正在直连"
@@ -201,7 +207,7 @@ final class AppModel: ObservableObject {
 
     func connect(_ hit: ScanHit) {
         showScanSheet = false
-        mz3SpeedDisplay = nil
+        resetConnection()
         connectedDeviceID = hit.id
         let override = nameOverride.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         let target = override.isEmpty ? hit : ScanHit(
@@ -212,9 +218,9 @@ final class AppModel: ObservableObject {
             manufacturerIds: hit.manufacturerIds
         )
         lastDeviceID = hit.id
-        lastDeviceName = hit.name
+        lastDeviceName = target.name
         UserDefaults.standard.set(hit.id.uuidString, forKey: "ninebot.lastDeviceID")
-        UserDefaults.standard.set(hit.name, forKey: "ninebot.lastDeviceName")
+        UserDefaults.standard.set(target.name, forKey: "ninebot.lastDeviceName")
         deviceTitle = VehicleModelCatalog.displayName(target.name) ?? (target.name.isEmpty ? "Ninebot 车辆" : target.name)
         deviceMeta = "\(target.name) · 正在连接"
         status = "正在连接…"
@@ -224,6 +230,14 @@ final class AppModel: ObservableObject {
 
     func disconnect() {
         client.disconnect()
+        resetConnection()
+        deviceTitle = "未连接"
+        deviceMeta = "点击「扫描车辆」查找附近的九号仪表"
+        status = "已断开"
+    }
+
+    private func resetConnection() {
+        connectedDeviceID = nil
         connected = false
         authenticated = false
         identity = nil
@@ -232,9 +246,6 @@ final class AppModel: ObservableObject {
         throttleLoaded = false
         throttleInputs = nil
         hasSavedKey = false
-        deviceTitle = "未连接"
-        deviceMeta = "点击「扫描车辆」查找附近的九号仪表"
-        status = "已断开"
     }
 
     private func handleIdentity(_ identity: VehicleIdentity) {

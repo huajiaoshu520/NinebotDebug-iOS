@@ -3,7 +3,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct RootView: View {
-    @StateObject private var model = AppModel()
+    @ObservedObject var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("dismissedReleaseUpdate") private var dismissedRelease = ""
     @State private var availableUpdate: ReleaseUpdate?

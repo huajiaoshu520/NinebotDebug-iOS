@@ -42,6 +42,7 @@ final class VehicleBLEClient: NSObject {
     static let serviceNinebot = CBUUID(string: "6E400001-0000-0000-006E-696E65626F74")
     static let txNinebot = CBUUID(string: "6E400002-0000-0000-006E-696E65626F74")
     static let rxNinebot = CBUUID(string: "6E400003-0000-0000-006E-696E65626F74")
+    private static let restoreIdentifier = "com.reawork.tftpatcher.central"
 
     // 协议常量（来自 VehicleBleClient.java）
     private static let disBoardId = 1
@@ -64,9 +65,10 @@ final class VehicleBLEClient: NSObject {
 
     var onStatus: ((String) -> Void)?
     var onLog: ((String) -> Void)?
-    var onIdentity: ((VehicleIdentity) -> Void)?
+    var onRestoredConnection: ((UUID, String) -> Void)?
+    var onIdentity: ((UUID, VehicleIdentity) -> Void)?
     var onAuthenticated: (() -> Void)?
-    var onDisconnected: ((String) -> Void)?
+    var onDisconnected: ((UUID?, String) -> Void)?
     var onScanUpdate: (([ScanHit]) -> Void)?
     var onScanFinished: (() -> Void)?
     var onBluetoothState: ((CBManagerState) -> Void)?
@@ -76,6 +78,11 @@ final class VehicleBLEClient: NSObject {
     let queue = DispatchQueue(label: "com.reawork.ninebot.ble")
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
+    private var connectionID = UUID()
+    private let lastVehicleID: UUID?
+    private let lastVehicleName: String
+    private var restoredPeripherals: [CBPeripheral]?
+    private var allowsRestoration = true
     private var txCharacteristic: CBCharacteristic?
     private var rxCharacteristic: CBCharacteristic?
     private var encryption: NinebotEncryption2?
@@ -112,12 +119,17 @@ final class VehicleBLEClient: NSObject {
 
     private var pending: PendingRequest?
 
-    override init() {
+    init(lastVehicleID: UUID?, lastVehicleName: String) {
+        self.lastVehicleID = lastVehicleID
+        self.lastVehicleName = lastVehicleName
         super.init()
         central = CBCentralManager(
             delegate: self,
             queue: queue,
-            options: [CBCentralManagerOptionShowPowerAlertKey: true]
+            options: [
+                CBCentralManagerOptionShowPowerAlertKey: true,
+                CBCentralManagerOptionRestoreIdentifierKey: Self.restoreIdentifier,
+            ]
         )
     }
 
@@ -187,6 +199,7 @@ final class VehicleBLEClient: NSObject {
 
     func connect(_ hit: ScanHit) {
         queue.async {
+            self.allowsRestoration = false
             self.finishScan()
             self.teardown(reason: nil)
             self.deviceName = hit.name
@@ -198,18 +211,22 @@ final class VehicleBLEClient: NSObject {
     }
 
     func disconnect() {
-        queue.async { self.teardown(reason: "已断开车辆连接") }
+        queue.async {
+            self.allowsRestoration = false
+            self.teardown(reason: "已断开车辆连接")
+        }
     }
 
     /// 绕过扫描，直接用系统记住的 UUID 重连（车不广播时唯一的办法）。
     func connectKnown(id: UUID, name: String) {
         queue.async {
+            self.allowsRestoration = false
             self.finishScan()
             self.teardown(reason: nil)
             let known = self.central.retrievePeripherals(withIdentifiers: [id])
             guard let target = known.first else {
                 self.emitStatus("系统里已经没有这台设备的记录，请让仪表断电重启后再扫描")
-                DispatchQueue.main.async { self.onDisconnected?("未找到已保存的设备") }
+                DispatchQueue.main.async { self.onDisconnected?(id, "未找到已保存的设备") }
                 return
             }
             self.deviceName = name
@@ -220,11 +237,13 @@ final class VehicleBLEClient: NSObject {
         }
     }
 
-    private func teardown(reason: String?) {
-        if let peripheral {
+    private func teardown(reason: String?, cancelConnection: Bool = true) {
+        let deviceID = peripheral?.identifier
+        if cancelConnection, let peripheral {
             central.cancelPeripheralConnection(peripheral)
         }
         peripheral = nil
+        connectionID = UUID()
         connected = false
         authenticated = false
         identity = nil
@@ -232,6 +251,8 @@ final class VehicleBLEClient: NSObject {
         txCharacteristic = nil
         rxCharacteristic = nil
         writeQueue.removeAll()
+        writeInFlight = false
+        hasWrittenOnce = false
         let waiters = writeWaiters
         writeWaiters.removeAll()
         for waiter in waiters {
@@ -244,18 +265,27 @@ final class VehicleBLEClient: NSObject {
             pending.continuation.resume(throwing: BLEError.message("蓝牙连接已断开"))
         }
         if let reason {
-            DispatchQueue.main.async { self.onDisconnected?(reason) }
+            DispatchQueue.main.async { self.onDisconnected?(deviceID, reason) }
         }
     }
 
     // MARK: - 认证
 
-    func readIdentity() async throws -> VehicleIdentity {
+    func readIdentity(forConnection expectedConnection: UUID? = nil) async throws -> VehicleIdentity {
+        let connection = try await runOnQueue {
+            guard self.connected, expectedConnection == nil || expectedConnection == self.connectionID else {
+                throw BLEError.message("蓝牙连接已改变，请重试")
+            }
+            return self.connectionID
+        }
         let plain = try await performRequest(
             initial: true,
             timeout: 6,
             predicate: { $0.count >= 37 && $0.u8(3) == 0x04 && $0.u8(5) == 0x5B }
         ) {
+            guard self.connectionID == connection else {
+                throw BLEError.message("蓝牙连接已改变，请重试")
+            }
             try self.sendInitial(Hex.data("5AA5003E045B00"))
         }
 
@@ -278,8 +308,13 @@ final class VehicleBLEClient: NSObject {
             serialBytes: serialBytes,
             serial: serial
         )
-        identity = vehicle
-        DispatchQueue.main.async { self.onIdentity?(vehicle) }
+        try await runOnQueue {
+            guard self.connectionID == connection, let deviceID = self.peripheral?.identifier else {
+                throw BLEError.message("蓝牙连接已改变，请重试")
+            }
+            self.identity = vehicle
+            DispatchQueue.main.async { self.onIdentity?(deviceID, vehicle) }
+        }
         return vehicle
     }
 
@@ -988,9 +1023,39 @@ import CoreBluetooth
 
 extension VehicleBLEClient: CBCentralManagerDelegate, CBPeripheralDelegate {
 
+    func centralManager(_ central: CBCentralManager, willRestoreState state: [String: Any]) {
+        restoredPeripherals = state[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? []
+        restoreConnectionIfReady(central)
+    }
+
+    private func restoreConnectionIfReady(_ central: CBCentralManager) {
+        guard central.state == .poweredOn, let restored = restoredPeripherals else { return }
+        restoredPeripherals = nil
+        if central.isScanning && !scanning { central.stopScan() }
+        let target = allowsRestoration && peripheral == nil
+            ? restored.first {
+                $0.identifier == lastVehicleID && ($0.state == .connected || $0.state == .connecting)
+            }
+            : nil
+        for candidate in restored where candidate !== target && candidate !== peripheral {
+            central.cancelPeripheralConnection(candidate)
+        }
+        guard let target else { return }
+        peripheral = target
+        target.delegate = self
+        deviceName = lastVehicleName.isEmpty ? (target.name ?? "") : lastVehicleName
+        let id = target.identifier
+        let name = deviceName
+        DispatchQueue.main.async { self.onRestoredConnection?(id, name) }
+        emitLog("[BLE] 系统恢复上次车辆的蓝牙连接")
+        if target.state == .connected { discoverVehicleServices(on: target) }
+    }
+
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         DispatchQueue.main.async { self.onBluetoothState?(central.state) }
         switch central.state {
+        case .poweredOn:
+            restoreConnectionIfReady(central)
         case .poweredOff:
             emitStatus("系统蓝牙已关闭，请在设置中开启")
         case .unauthorized:
@@ -1035,6 +1100,11 @@ extension VehicleBLEClient: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        guard peripheral === self.peripheral else { return }
+        discoverVehicleServices(on: peripheral)
+    }
+
+    private func discoverVehicleServices(on peripheral: CBPeripheral) {
         // 广播里可能没有 local name；连上后系统通常能读到 GAP 名，优先用它派生密钥
         if let gapName = peripheral.name?.trimmingCharacters(in: .whitespacesAndNewlines),
            VehicleModelCatalog.looksLikeSerial(gapName),
@@ -1051,6 +1121,7 @@ extension VehicleBLEClient: CBCentralManagerDelegate, CBPeripheralDelegate {
         didFailToConnect peripheral: CBPeripheral,
         error: Error?
     ) {
+        guard peripheral === self.peripheral else { return }
         fail("连接失败：\(error?.localizedDescription ?? "未知错误")")
     }
 
@@ -1059,30 +1130,14 @@ extension VehicleBLEClient: CBCentralManagerDelegate, CBPeripheralDelegate {
         didDisconnectPeripheral peripheral: CBPeripheral,
         error: Error?
     ) {
-        guard peripheral.identifier == self.peripheral?.identifier else { return }
-        let wasConnected = connected || self.peripheral != nil
-        self.peripheral = nil
-        txCharacteristic = nil
-        rxCharacteristic = nil
-        encryption = nil
-        connected = false
-        authenticated = false
-        writeQueue.removeAll()
-        if let pending {
-            self.pending = nil
-            pending.timeout?.cancel()
-            pending.continuation.resume(throwing: BLEError.message("蓝牙连接已断开"))
-        }
-        hasWrittenOnce = false
-        if wasConnected {
-            let reason = error?.localizedDescription ?? "车辆已断开连接"
-            DispatchQueue.main.async { self.onDisconnected?(reason) }
-        }
+        guard peripheral === self.peripheral else { return }
+        teardown(reason: error?.localizedDescription ?? "车辆已断开连接", cancelConnection: false)
     }
 
     // MARK: - 服务 / 特征
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard peripheral === self.peripheral, !connected else { return }
         if let error {
             fail("发现服务失败：\(error.localizedDescription)")
             return
@@ -1104,6 +1159,7 @@ extension VehicleBLEClient: CBCentralManagerDelegate, CBPeripheralDelegate {
         didDiscoverCharacteristicsFor service: CBService,
         error: Error?
     ) {
+        guard peripheral === self.peripheral, !connected else { return }
         if let error {
             fail("发现特征失败：\(error.localizedDescription)")
             return
@@ -1114,11 +1170,15 @@ extension VehicleBLEClient: CBCentralManagerDelegate, CBPeripheralDelegate {
             if characteristic.uuid == txUUID { txCharacteristic = characteristic }
             if characteristic.uuid == rxUUID { rxCharacteristic = characteristic }
         }
-        guard let rx = rxCharacteristic else {
-            fail("车辆通知通道缺失")
+        guard txCharacteristic != nil, let rx = rxCharacteristic else {
+            fail("车辆写入或通知通道缺失")
             return
         }
-        peripheral.setNotifyValue(true, for: rx)
+        if rx.isNotifying {
+            startHandshake(on: peripheral)
+        } else {
+            peripheral.setNotifyValue(true, for: rx)
+        }
     }
 
     func peripheral(
@@ -1126,19 +1186,19 @@ extension VehicleBLEClient: CBCentralManagerDelegate, CBPeripheralDelegate {
         didUpdateNotificationStateFor characteristic: CBCharacteristic,
         error: Error?
     ) {
+        guard peripheral === self.peripheral, characteristic === rxCharacteristic, !connected else { return }
         if let error {
             fail("无法启用车辆通知：\(error.localizedDescription)")
             return
         }
-        guard characteristic.uuid == rxCharacteristic?.uuid else { return }
-        connected = true
-        if let peripheral = self.peripheral {
-            emitLog("[BLE] 最大无应答写入 \(peripheral.maximumWriteValueLength(for: .withoutResponse)) 字节")
+        guard characteristic.isNotifying else {
+            fail("车辆通知未启用")
+            return
         }
-        startHandshake()
+        startHandshake(on: peripheral)
     }
 
-    private func startHandshake() {
+    private func startHandshake(on peripheral: CBPeripheral) {
         guard !deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             fail("没有拿到车辆广播名，无法派生 Encryption2 初始密钥。请在设备列表里长按手动输入 SN。")
             return
@@ -1150,14 +1210,20 @@ extension VehicleBLEClient: CBCentralManagerDelegate, CBPeripheralDelegate {
             fail("Encryption2 初始化失败：\(error.localizedDescription)")
             return
         }
+        connected = true
+        let connection = connectionID
+        emitLog("[BLE] 最大无应答写入 \(peripheral.maximumWriteValueLength(for: .withoutResponse)) 字节")
         emitStatus("蓝牙通道已连接，正在识别车辆…")
         Task { [weak self] in
             guard let self else { return }
             try? await Task.sleep(nanoseconds: 250_000_000)
             do {
-                _ = try await self.readIdentity()
+                _ = try await self.readIdentity(forConnection: connection)
             } catch {
-                self.queue.async { self.fail(error.localizedDescription) }
+                self.queue.async {
+                    guard self.connectionID == connection else { return }
+                    self.fail(error.localizedDescription)
+                }
             }
         }
     }
@@ -1169,6 +1235,7 @@ extension VehicleBLEClient: CBCentralManagerDelegate, CBPeripheralDelegate {
         didUpdateValueFor characteristic: CBCharacteristic,
         error: Error?
     ) {
+        guard peripheral === self.peripheral, characteristic === rxCharacteristic else { return }
         if let error {
             emitStatus("接收失败：\(error.localizedDescription)")
             return
@@ -1228,6 +1295,7 @@ extension VehicleBLEClient: CBCentralManagerDelegate, CBPeripheralDelegate {
         didWriteValueFor characteristic: CBCharacteristic,
         error: Error?
     ) {
+        guard peripheral === self.peripheral, characteristic === txCharacteristic else { return }
         writeInFlight = false
         if !writeWaiters.isEmpty {
             let waiter = writeWaiters.removeFirst()
@@ -1244,6 +1312,7 @@ extension VehicleBLEClient: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+        guard peripheral === self.peripheral else { return }
         pumpWrites()
     }
 }
