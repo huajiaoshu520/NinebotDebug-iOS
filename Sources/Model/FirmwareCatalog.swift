@@ -15,8 +15,7 @@ enum FirmwareProfile: String, CaseIterable, Identifiable {
 
     var isMzMix: Bool { self == .mzmix2024 || self == .untested }
     var hasVoltageOptions: Bool { isMzMix }
-    /// 2.7.9 起：TFT v342 属于 F2z 110；F2z 110 Max 没有 TFT，也没有救砖包。
-    var hasTFT: Bool { isMzMix || self == .f2z110 || self == .mz3_30 }
+    var hasTFT: Bool { FirmwareCatalog.tft(for: self) != nil }
     var hasRescue: Bool { self == .f2z110 }
 
     var subtitle: String {
@@ -292,9 +291,17 @@ enum FirmwareCatalog {
     }
 
     static func tft(for profile: FirmwareProfile) -> FirmwareAsset? {
-        if profile == .f2z110 { return f2zTft }
-        if profile == .mz3_30 { return mz3StockTft }
-        return profile.hasTFT ? tftStock : nil
+        switch profile {
+        case .mzmix2024, .untested: return tftStock
+        case .f2z110: return f2zTft
+        case .mz3_30, .fz330: return mz3StockTft
+        default: return nil
+        }
+    }
+
+    static func tftLabel(for profile: FirmwareProfile) -> String? {
+        if profile == .fz330 { return "FZ330 原厂 TFT v2.5.15" }
+        return tft(for: profile)?.label
     }
 
     /// 只有 F2z 有救砖包：用 MZ2024 引导头包住 F2Z v865 载荷，

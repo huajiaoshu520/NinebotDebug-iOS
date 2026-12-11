@@ -262,7 +262,7 @@ final class AppModel: ObservableObject {
         case "0MDA": target = .cz90
         case "2PDE": target = .mzmix25
         case "1RDA", "1RDF": target = .mmax2
-        case "0KDK": target = .f2z110
+        case "0KDK": target = .f2z110max
         default: target = nil
         }
         if let target, target != profile {
@@ -463,6 +463,7 @@ final class AppModel: ObservableObject {
     }
 
     private func validateSpecialFirmwareTarget(_ kind: WriteKind) -> Bool {
+        let code = identity.map { String(VehicleModelCatalog.normalize($0.serial).prefix(4)) }
         let requiredCodes: Set<String>
         switch kind {
         case .lightingFirmware:
@@ -470,19 +471,28 @@ final class AppModel: ObservableObject {
             requiredCodes = ["0WDA"]
         case .disRescue:
             guard profile.hasRescue else { return false }
-            requiredCodes = ["0KDK"]
+            alert = AlertState(title: "救砖固件暂不可写入", message: "F2z 110 v865 救砖包仍需核对适用车辆的序列号前缀。")
+            return false
         case .disStock where profile == .cz90, .disSpeed where profile == .cz90:
             requiredCodes = ["0MDA"]
+        case .disStock where profile == .f2z110max, .disSpeed where profile == .f2z110max:
+            requiredCodes = ["0KDK"]
+        case .disStock where profile == .f2z110 && code == "0KDK",
+             .disSpeed where profile == .f2z110 && code == "0KDK",
+             .tftStock where profile == .f2z110 && code == "0KDK":
+            alert = AlertState(title: "车辆型号不匹配", message: "已识别 F2z 110 Max，请选择该车型的 DIS v2401 方案。")
+            return false
         case .mz3SpeedToggleFirmware, .mz3TftEgg:
             guard profile == .mz3_30 else { return false }
             requiredCodes = ["4LDA", "4LDB"]
         case .tftStock where profile == .mz3_30:
             requiredCodes = ["4LDA", "4LDB"]
+        case .tftStock where profile == .fz330:
+            requiredCodes = ["36DC"]
         default:
             return true
         }
-        guard let serial = identity?.serial,
-              requiredCodes.contains(String(serial.prefix(4)).uppercased()) else {
+        guard let code, requiredCodes.contains(code) else {
             alert = AlertState(title: "车辆型号不匹配", message: "请连接并认证与该固件匹配的车辆。")
             return false
         }
@@ -987,9 +997,12 @@ enum WriteKind {
                 message: "\(asset.fileName)\nsize \(asset.size)\n\n仅用于 F2Z 被 MZ2024 DIS 引导层拒绝 raw F2ZVCU 的情况。\n外层是 RAW MZMIXVC1，内部 F2Z v865 载荷不变。"
             )
         case .tftStock:
-            let asset = FirmwareCatalog.tft(for: profile) ?? FirmwareCatalog.tftStock
-            return Description(title: asset.label,
-                               message: "\(asset.fileName)\nsize \(asset.size)\n\n将写入 TFT 板（0x23），耗时较长，请保持仪表供电。")
+            guard let asset = FirmwareCatalog.tft(for: profile) else {
+                return Description(title: "TFT 原厂", message: "当前型号没有 TFT 内置固件。")
+            }
+            let validation = profile == .fz330 ? "\n\n文件与 MZ3 30 原厂 v607 的 SHA-256 一致，FZ330 尚未实车刷写验证。" : ""
+            return Description(title: FirmwareCatalog.tftLabel(for: profile) ?? asset.label,
+                               message: "\(asset.fileName)\nsize \(asset.size)\n\n将写入 TFT 板（0x23），耗时较长，请保持仪表供电。\(validation)")
         case .customDIS:
             return Description(title: "自定义 DIS：\(customDIS?.name ?? "")",
                                message: "\(customDIS?.size ?? 0) 字节\nSHA-256 \(customDIS?.sha256.prefix(16) ?? "")…")

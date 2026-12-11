@@ -522,7 +522,8 @@ struct RootView: View {
                 model.requestWrite(.tftStock)
             } label: {
                 writeLabel(model.profile == .f2z110 ? "写入临时 TFT 固件" : "恢复 TFT 原厂",
-                           FirmwareCatalog.tft(for: model.profile)?.fileName,
+                           model.profile == .fz330 ? FirmwareCatalog.tftLabel(for: model.profile)
+                               : FirmwareCatalog.tft(for: model.profile)?.fileName,
                            symbol: "rectangle.on.rectangle")
             }
             .disabled(!canWrite)
