@@ -395,6 +395,7 @@ final class AppModel: ObservableObject {
     }
 
     func verifyProfile() {
+        let profile = self.profile
         let assets = [
             FirmwareCatalog.stock(for: profile),
             FirmwareCatalog.speed(for: profile),
@@ -421,6 +422,7 @@ final class AppModel: ObservableObject {
                 }
                 return output
             }.value
+            guard self.profile == profile else { return }
             self.checks = results
         }
     }

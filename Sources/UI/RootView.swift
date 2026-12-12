@@ -28,16 +28,15 @@ struct RootView: View {
                 writeSection
                 if model.profile.hasTFT {
                     tftSection
-                } else if model.authenticated, model.profile == .f2z110max {
+                } else if model.profile == .f2z110max {
                     tftUnavailableSection
                 }
-                if model.canUseMz3Display {
+                if model.profile == .mz3_30 {
                     mz3Section
+                        .disabled(!model.canUseMz3Display)
                 }
-                if model.authenticated {
-                    lightSection
-                }
-                if model.authenticated, model.profile == .mzmix2024 {
+                lightSection
+                if model.profile == .mzmix2024 {
                     throttleLightSection
                     extraSection
                 }
@@ -58,6 +57,7 @@ struct RootView: View {
                 handleImport(result, isTFT: true)
             }
             .onAppear { model.verifyProfile() }
+            .onChange(of: model.profile) { _ in model.verifyProfile() }
         }
         .tint(.accentColor)
         .preferredColorScheme(model.appearance.colorScheme)
@@ -330,18 +330,13 @@ struct RootView: View {
         ].compactMap { $0 }
     }
 
-    private func checkOK(_ asset: FirmwareAsset) -> Bool {
-        model.checks[asset.fileName] == "OK"
-    }
-
-    private func checkLabel(_ asset: FirmwareAsset) -> String {
-        guard let value = model.checks[asset.fileName] else { return "待校验" }
-        return value == "OK" ? "已校验" : "校验失败"
-    }
-
-    private func checkColor(_ asset: FirmwareAsset) -> Color {
-        guard let value = model.checks[asset.fileName] else { return .secondary }
-        return value == "OK" ? .green : .red
+    private func checkPresentation(_ asset: FirmwareAsset) -> (icon: String, label: String, color: Color) {
+        switch model.checks[asset.fileName] {
+        case nil: return ("clock", "待校验", .secondary)
+        case "校验中…": return ("clock", "校验中…", .secondary)
+        case "OK": return ("checkmark.circle.fill", "已校验", .green)
+        default: return ("exclamationmark.circle.fill", "校验失败", .red)
+        }
     }
 
     // MARK: - ③ 写入
@@ -350,7 +345,7 @@ struct RootView: View {
         Section {
             Picker(selection: Binding(
                 get: { model.profile },
-                set: { model.profile = $0; model.persistProfile(); model.verifyProfile() }
+                set: { model.profile = $0; model.persistProfile() }
             )) {
                 ForEach(FirmwareProfile.allCases) { profile in
                     Text(profile.rawValue).tag(profile)
@@ -363,28 +358,30 @@ struct RootView: View {
                 }
             }
 
-            if model.authenticated {
-                ForEach(firmwareRows, id: \.fileName) { asset in
-                    HStack(spacing: 10) {
-                        Image(systemName: checkOK(asset) ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                            .foregroundStyle(checkOK(asset) ? .green : .red)
-                        Text(asset.label).font(.subheadline)
-                        Spacer()
-                        Text(checkLabel(asset))
-                            .font(.caption)
-                            .foregroundStyle(checkColor(asset))
-                    }
+            ForEach(firmwareRows, id: \.fileName) { asset in
+                let check = checkPresentation(asset)
+                HStack(spacing: 10) {
+                    Image(systemName: check.icon)
+                        .foregroundStyle(check.color)
+                    Text(asset.label).font(.subheadline)
+                    Spacer()
+                    Text(check.label)
+                        .font(.caption)
+                        .foregroundStyle(check.color)
                 }
-                Button {
-                    model.verifyProfile()
-                } label: {
-                    Label {
-                        Text("重新校验内置固件")
-                    } icon: {
-                        IconTile(symbol: "checkmark.shield")
-                    }
+            }
+            Button {
+                model.verifyProfile()
+            } label: {
+                Label {
+                    Text("重新校验内置固件")
+                } icon: {
+                    IconTile(symbol: "checkmark.shield")
                 }
+            }
+            .disabled(model.busy)
 
+            if model.authenticated {
                 Button {
                     model.requestWrite(.disStock)
                 } label: {
@@ -514,6 +511,10 @@ struct RootView: View {
         model.authenticated && !model.busy && model.selfTestOK == true
     }
 
+    private var canUseVehicleControls: Bool {
+        model.connected && model.authenticated && !model.busy && !model.extraBusy && !model.throttleBusy
+    }
+
     // MARK: - TFT
 
     private var tftSection: some View {
@@ -579,6 +580,7 @@ struct RootView: View {
                     IconTile(symbol: "lightbulb.fill")
                 }
             }
+            .disabled(!canUseVehicleControls)
 
             HStack(spacing: 18) {
                 preset("白", .white)
@@ -600,7 +602,9 @@ struct RootView: View {
         } header: {
             Text("灯条")
         } footer: {
-            Text("命令即时生效；换颜色不变说明车机固件不接受自定义灯色。")
+            Text(model.authenticated
+                 ? "命令即时生效；换颜色不变说明车机固件不接受自定义灯色。"
+                 : "连接并认证后才能发送。")
         }
     }
 
@@ -618,6 +622,7 @@ struct RootView: View {
             }
         }
         .buttonStyle(.plain)
+        .disabled(!canUseVehicleControls)
     }
 
     private var throttleLightSection: some View {
@@ -631,7 +636,7 @@ struct RootView: View {
                     IconTile(symbol: "arrow.down.circle")
                 }
             }
-            .disabled(model.throttleBusy)
+            .disabled(!canUseVehicleControls)
 
             Toggle("启用油门爆闪", isOn: $model.throttle.enabled)
             HStack {
@@ -664,9 +669,9 @@ struct RootView: View {
                     IconTile(symbol: "waveform.path.ecg")
                 }
             }
-            .disabled(model.throttleBusy)
+            .disabled(!canUseVehicleControls)
 
-            if let inputs = model.throttleInputs {
+            if model.authenticated, let inputs = model.throttleInputs {
                 Text("A \(inputs.valid(for: 0) ? "\(inputs.mcuHandle)" : "—")   B \(inputs.valid(for: 1) ? "\(inputs.localHandleAD)" : "—")   C \(inputs.valid(for: 2) ? "\(inputs.vcuCanHandleAD)" : "—")   5V \(inputs.vcu5vAD)")
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
@@ -679,6 +684,7 @@ struct RootView: View {
                     .disabled(model.throttleInputs == nil)
             }
             .buttonStyle(.borderless)
+            .disabled(!canUseVehicleControls)
 
             Button {
                 model.writeThrottle()
@@ -689,14 +695,16 @@ struct RootView: View {
                     IconTile(symbol: "arrow.up.circle")
                 }
             }
-            .disabled(model.throttleBusy || !model.throttle.calibrated)
+            .disabled(!canUseVehicleControls || !model.throttle.calibrated)
 
             Button("恢复默认") { model.resetThrottle() }
-                .disabled(model.throttleBusy)
+                .disabled(!canUseVehicleControls)
         } header: {
             Text("灯光 · 油门爆闪")
         } footer: {
-            Text("需要先刷「灯效固件 v7」。松开点与全油门点必须不同才能启用；写入后请断电重启仪表。")
+            Text(model.authenticated
+                 ? "需要先刷「灯效固件 v7」。松开点与全油门点必须不同才能启用；写入后请断电重启仪表。"
+                 : "连接并认证后才能读取或写入油门设置。")
         }
     }
 
@@ -712,6 +720,7 @@ struct RootView: View {
                     Spacer()
                 }
                 .buttonStyle(.borderless)
+                .disabled(!canUseVehicleControls)
             }
 
             DisclosureGroup("P 档呼吸灯") {
@@ -726,11 +735,13 @@ struct RootView: View {
                     Spacer()
                 }
                 .buttonStyle(.borderless)
+                .disabled(!canUseVehicleControls)
             }
 
             DisclosureGroup("功率诊断") {
                 Button("读取功率快照") { model.readPowerDiagnostic() }
-                if let sample = model.powerSample {
+                    .disabled(!canUseVehicleControls)
+                if model.authenticated, let sample = model.powerSample {
                     Text("归一化 \(sample.hasNormalized ? "\(sample.normalized)" : "无效") · 原始 \(sample.hasRaw ? "\(sample.raw)" : "无效") · 除数 \(sample.hasDivisor ? "\(sample.divisor)" : "无效")")
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
@@ -764,7 +775,8 @@ struct RootView: View {
                     Spacer()
                 }
                 .buttonStyle(.borderless)
-                if let peak = model.powerPeak {
+                .disabled(!canUseVehicleControls)
+                if model.authenticated, let peak = model.powerPeak {
                     Text("原始 \(peak.hasRaw ? "\(peak.raw)" : "—") · 峰值 \(peak.hasPeak ? "\(peak.peak)" : "—") · \(peak.hasPercent ? "\(peak.percent)%" : "—")")
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
@@ -773,7 +785,9 @@ struct RootView: View {
         } header: {
             Text("灯效与诊断")
         } footer: {
-            Text("这些命令需要 DIS v601 灯效固件，未刷时车端不会应答。")
+            Text(model.authenticated
+                 ? "这些命令需要 DIS v601 灯效固件，未刷时车端不会应答。"
+                 : "连接并认证后才能读取诊断数据或操作灯效。")
         }
     }
 
@@ -798,7 +812,7 @@ struct RootView: View {
     }
 
     private var mz3Section: some View {
-        Section("MZ3 速度显示") {
+        Section {
             Button { model.readMz3Speed() } label: {
                 writeLabel("读取速度显示状态",
                            model.mz3SpeedDisplay.map { $0 == .actual ? "显示实际速度" : "使用原厂表显" },
@@ -822,6 +836,12 @@ struct RootView: View {
                 writeLabel("写入 TFT 彩蛋版 v607", FirmwareCatalog.mz3TftEgg.fileName, symbol: "sparkles")
             }
             .disabled(!canWrite)
+        } header: {
+            Text("MZ3 速度显示")
+        } footer: {
+            if !model.canUseMz3Display {
+                Text("连接并认证匹配的 MZ3 30 后才能操作。")
+            }
         }
     }
 
