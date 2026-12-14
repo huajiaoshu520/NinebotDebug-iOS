@@ -6,7 +6,19 @@ import UIKit
 enum TftWiFiNetwork {
     enum JoinMode {
         case automatic
-        case manual
+        case manual(HotspotVerification)
+
+        var verification: HotspotVerification {
+            switch self {
+            case .automatic: return .systemSSID
+            case .manual(let verification): return verification
+            }
+        }
+    }
+
+    enum HotspotVerification: Equatable {
+        case systemSSID
+        case userConfirmedSSID
     }
 
     enum JoinError: LocalizedError, Equatable {
@@ -42,9 +54,9 @@ enum TftWiFiNetwork {
         perform: () async throws -> Void
     ) async throws {
         try Task.checkCancellation()
-        if mode == .manual {
-            try await verifyCurrentHotspot(hotspot)
-            onStage("TFT Wi-Fi：已确认连接到仪表热点")
+        if case .manual = mode {
+            let verified = try await verifyCurrentHotspot(hotspot, allowing: mode.verification)
+            onStage(verified == .systemSSID ? "TFT Wi-Fi：已确认连接到仪表热点" : "TFT Wi-Fi：系统未提供热点名称，按用户手动核对继续")
             try await perform()
             return
         }
@@ -109,17 +121,30 @@ enum TftWiFiNetwork {
         throw JoinError.associationUnconfirmed
     }
 
-    static func verifyCurrentHotspot(_ hotspot: TftWiFiInfo) async throws {
+    @discardableResult
+    static func verifyCurrentHotspot(
+        _ hotspot: TftWiFiInfo, allowing confirmation: HotspotVerification = .systemSSID
+    ) async throws -> HotspotVerification {
         guard UIApplication.shared.applicationState == .active else { throw JoinError.notInForeground }
         let current = await NEHotspotNetwork.fetchCurrent()
         try Task.checkCancellation()
         guard UIApplication.shared.applicationState == .active else { throw JoinError.notInForeground }
-        guard let current else { throw JoinError.ssidUnavailable }
-        guard matches(current, hotspot) else { throw JoinError.differentNetwork }
+        return try validate(currentSSID: current?.ssid, hotspot: hotspot, allowing: confirmation)
     }
 
     private static func matches(_ current: NEHotspotNetwork?, _ hotspot: TftWiFiInfo) -> Bool {
+        (try? validate(currentSSID: current?.ssid, hotspot: hotspot)) == .systemSSID
+    }
+
+    nonisolated static func validate(
+        currentSSID: String?, hotspot: TftWiFiInfo, allowing confirmation: HotspotVerification = .systemSSID
+    ) throws -> HotspotVerification {
+        guard let currentSSID else {
+            guard confirmation == .userConfirmedSSID else { throw JoinError.ssidUnavailable }
+            return .userConfirmedSSID
+        }
         // Wi-Fi SSIDs are byte identifiers. Swift String equality normalizes Unicode.
-        current?.ssid.utf8.elementsEqual(hotspot.ssid.utf8) == true
+        guard currentSSID.utf8.elementsEqual(hotspot.ssid.utf8) else { throw JoinError.differentNetwork }
+        return .systemSSID
     }
 }
