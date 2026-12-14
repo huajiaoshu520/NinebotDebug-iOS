@@ -441,9 +441,16 @@ struct RootView: View {
 
                 if model.profile == .mzmix2024 {
                     Button {
+                        model.requestWrite(.lightingFirmwareV13)
+                    } label: {
+                        writeLabel("写入灯效固件 v13", "DIS v601 · 单色功率触发颜色修复", symbol: "lightbulb.led")
+                    }
+                    .disabled(!canWriteBuiltIn)
+
+                    Button {
                         model.requestWrite(.lightingFirmwareV12)
                     } label: {
-                        writeLabel("写入灯效固件 v12", "DIS v601 · 新增双色交替和彩虹", symbol: "lightbulb.led")
+                        writeLabel("写入灯效固件 v12", "DIS v601 · 旧版灯效", symbol: "lightbulb.led")
                     }
                     .disabled(!canWriteBuiltIn)
 
@@ -855,7 +862,7 @@ struct RootView: View {
                     }
                     .buttonStyle(.borderless)
                     .disabled(!canUseVehicleControls)
-                    Text("需 DIS v601 灯效 v12。开启后显示实际车速，DIS 重启后恢复原厂表显。")
+                    Text("需 DIS v601 灯效 v12 或 v13。开启后显示实际车速，DIS 重启后恢复原厂表显。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -1165,7 +1172,7 @@ struct RootView: View {
         } header: {
             Text("关于")
         } footer: {
-            Text("基于上游 Android 2.8.5 的 SwiftUI + CoreBluetooth 移植。固件写入有风险，请确认车型与固件包匹配。")
+            Text("基于上游 Android 2.8.8 的 SwiftUI + CoreBluetooth 移植。固件写入有风险，请确认车型与固件包匹配。")
         }
     }
 

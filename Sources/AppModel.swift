@@ -666,7 +666,7 @@ final class AppModel: ObservableObject {
                 return false
             }
             return true
-        case .lightingFirmware, .lightingFirmwareV12, .mzMixPowerPanel:
+        case .lightingFirmware, .lightingFirmwareV12, .lightingFirmwareV13, .mzMixPowerPanel:
             return profile == .mzmix2024 && connectedModelCode == "0WDA"
         case .mz3SpeedToggleFirmware, .mz3TftEgg:
             return profile == .mz3_30
@@ -1387,6 +1387,7 @@ enum WriteKind {
     case disRescue
     case lightingFirmware
     case lightingFirmwareV12
+    case lightingFirmwareV13
     case mzMixPowerPanel
     case mz3SpeedToggleFirmware
     case mz3TftEgg
@@ -1412,6 +1413,7 @@ enum WriteKind {
         case .disRescue: return "DIS F2Z 救砖"
         case .lightingFirmware: return "灯效固件 v7"
         case .lightingFirmwareV12: return "灯效固件 v12"
+        case .lightingFirmwareV13: return "灯效固件 v13"
         case .mzMixPowerPanel: return "TFT 功率面板 v17"
         case .mz3SpeedToggleFirmware: return "MZ3 可控速度显示 DIS"
         case .mz3TftEgg: return "MZ3 TFT 彩蛋版"
@@ -1479,6 +1481,10 @@ enum WriteKind {
             let asset = FirmwareCatalog.lightingFirmwareV12
             return Description(title: asset.label,
                                message: "\(asset.fileName)\n\n仅适用于 MZMIX2024（0WDA）的 DIS v601，包含上游 v12 灯效和表显修复。iOS 实车刷写待验证。")
+        case .lightingFirmwareV13:
+            let asset = FirmwareCatalog.lightingFirmwareV13
+            return Description(title: asset.label,
+                               message: "\(asset.fileName)\n\n仅适用于 MZMIX2024（0WDA）的 DIS v601。修复单色功率触发时行车灯标记的颜色。iOS 实车刷写待验证。")
         case .mzMixPowerPanel:
             let asset = FirmwareCatalog.mzMixPowerPanel
             return Description(title: asset.label,
@@ -1551,6 +1557,8 @@ enum WriteKind {
             return try FirmwareCatalog.load(FirmwareCatalog.lightingFirmware)
         case .lightingFirmwareV12:
             return try FirmwareCatalog.load(FirmwareCatalog.lightingFirmwareV12)
+        case .lightingFirmwareV13:
+            return try FirmwareCatalog.load(FirmwareCatalog.lightingFirmwareV13)
         case .mzMixPowerPanel:
             return try FirmwareCatalog.load(FirmwareCatalog.mzMixPowerPanel)
         case .disRescue:

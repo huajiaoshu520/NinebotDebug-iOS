@@ -211,3 +211,7 @@ F2z 110 Max DIS v2401 的原厂和显示解锁包已加入校验和差异查看�
 
 - 同步 [Android v2.8.7](https://github.com/EVWD1337/NinebotDebug/releases/tag/v2.8.7) 的 MMAX110 Mk2（`2VDA`）车型方案。读取车辆身份后自动选择该方案，完成认证后可恢复内置的原厂 DIS。
 - 原厂 DIS 由上游用户提供，原始 BIN 已按上游公布的 SHA-256 校验，实车写入待验证。该方案仅提供 DIS 原厂恢复。
+
+## iOS 2.8.8（Build 95）同步内容
+
+- 为 MZMIX2024（`0WDA`）的 DIS v601 新增灯效固件 v13。单色功率触发时，行车灯标记使用已选主色。原始 BIN 按 [Android v2.8.8](https://github.com/EVWD1337/NinebotDebug/releases/tag/v2.8.8) 公布的 SHA-256 校验，iOS 实车写入待验证。

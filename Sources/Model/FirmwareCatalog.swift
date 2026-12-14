@@ -180,6 +180,13 @@ enum FirmwareCatalog {
         size: 392_968, label: "灯效固件 v12（DIS v601）", thirdParty: false
     )
 
+    static let lightingFirmwareV13 = FirmwareAsset(
+        fileName: "DIS_v601_v4_Lighting_BLE_v13_SingleColorFix_blueEncrypt.bin",
+        sha256: "58ff2b11bd4efca6be15529f1f828cbf10e952f47a1343f65156444c5ab32dbb",
+        plainSha256: "d074cb3192c1d98aea45c4d182c9c1fb7dce80088afa53cadecc75d80f6010e5",
+        size: 392_968, label: "灯效固件 v13（DIS v601）", thirdParty: false
+    )
+
     static let mzMixPowerPanel = FirmwareAsset(
         fileName: "TFT_Z019CYX25E8C8297_v341_power_panel_v17_blueEncrypt.bin",
         sha256: "5d0d1864988425474c3e712601915f7e7b07e0c43cdfce8267c58a31862a8310",
@@ -452,7 +459,7 @@ enum FirmwareCatalog {
         ].compactMap { $0 }
         switch profile {
         case .mzmix2024:
-            assets += [lightingFirmware, lightingFirmwareV12, mzMixPowerPanel]
+            assets += [lightingFirmwareV13, lightingFirmwareV12, lightingFirmware, mzMixPowerPanel]
         case .mz3_30:
             assets += [mz3SpeedToggle, mz3TftEgg]
         case .mmax2:
@@ -542,7 +549,7 @@ enum FirmwareCatalog {
 
     private static let knownDISAssets = [
         mzmix25Stock.labeled("DIS 原厂 v3.1.5（MZ MIX 25 与 MZMAX2025 共用载荷）"),
-        lightingFirmware, lightingFirmwareV12, mz3SpeedToggle,
+        lightingFirmware, lightingFirmwareV12, lightingFirmwareV13, mz3SpeedToggle,
     ] + FirmwareProfile.allCases.flatMap { profile in
         [stock(for: profile), speed(for: profile), voltage(for: profile, stock: true),
          voltage(for: profile, stock: false), rescue(for: profile)].compactMap { $0 }
