@@ -46,9 +46,12 @@ struct RootView: View {
                     extraSection
                         .disabled(!model.canUseMzMixControls)
                 }
-                if model.busy || !model.stage.isEmpty {
+                if !model.stage.isEmpty {
                     progressSection
                 }
+                BatteryProfileSection(model: model)
+                DiagnosticConsoleSection(model: model)
+                    .id(model.vehicleSession)
                 logSection
                 aboutSection
             }
@@ -269,7 +272,7 @@ struct RootView: View {
                         IconTile(symbol: "arrow.clockwise")
                     }
                 }
-                .disabled(model.busy)
+                .disabled(!model.isOperationIdle)
                 if model.hasSavedKey {
                     Button(role: .destructive) {
                         model.forgetKey()
@@ -816,7 +819,7 @@ struct RootView: View {
                     }
                     .buttonStyle(.borderless)
                     .disabled(!canUseVehicleControls)
-                    Text("需 DIS v601 灯效 v12、v13 或 v14。开启后显示实际车速，DIS 重启后恢复原厂表显。")
+                    Text("需 DIS v601 灯效 v12、v13 或 v14。固件写入成功后，同车重连并认证时会自动开启一次，可在这里手动恢复。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

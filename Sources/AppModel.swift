@@ -103,6 +103,15 @@ final class AppModel: ObservableObject {
     @Published var deviceMeta = "点击「扫描车辆」查找附近的九号仪表"
     @Published var connected = false
     @Published var authenticated = false
+    @Published var batteryProfile = BatteryProfileState()
+    @Published var diagnosticReply = ""
+    @Published var diagnosticStatus = ""
+    private var sessionTask: Task<Void, Never>?
+    private var displayRestore = DisplayRestore()
+    var vehicleSession: VehicleSession? {
+        guard authenticated, connected, let connectedDeviceID, let identity else { return nil }
+        return VehicleSession(deviceID: connectedDeviceID, serial: identity.serial, generation: connectionGeneration)
+    }
     @Published var bluetoothState: CBManagerState = .unknown
 
     // 扫描
@@ -136,6 +145,7 @@ final class AppModel: ObservableObject {
     @Published var profile: FirmwareProfile = .untested {
         didSet {
             guard profile != oldValue else { return }
+            writeRequestID = UUID()
             stopPowerPolling()
             displayCapEnabled = nil
             tftHotspotRecovery = nil
@@ -197,13 +207,20 @@ final class AppModel: ObservableObject {
             self.deviceMeta = "正在恢复上次车辆的蓝牙连接"
             self.status = "正在恢复蓝牙连接…"
         }
-        client.onIdentity = { [weak self] id, identity in
+        client.onIdentity = { [weak self] id, identity, generation in
             guard let self, self.connectedDeviceID == id else { return }
+            if self.identity != nil && (self.connectionGeneration != generation || self.identity?.serial != identity.serial) {
+                self.resetConnection()
+                self.connectedDeviceID = id
+            }
+            self.connectionGeneration = generation
             self.handleIdentity(identity)
         }
-        client.onAuthenticated = { [weak self] in
-            self?.authenticated = true
-            self?.appendLog("[AUTH] Encryption2 认证成功")
+        client.onAuthenticated = { [weak self] generation in
+            guard let self, self.connected, self.connectionGeneration == generation else { return }
+            self.authenticated = true
+            self.appendLog("[AUTH] Encryption2 认证成功")
+            self.startSessionTasks()
         }
         client.onDisconnected = { [weak self] id, reason in
             guard let self, self.connectedDeviceID == id else { return }
@@ -308,6 +325,12 @@ final class AppModel: ObservableObject {
     }
 
     private func resetConnection() {
+        sessionTask?.cancel()
+        sessionTask = nil
+        batteryProfile = BatteryProfileState()
+        diagnosticReply = ""
+        diagnosticStatus = ""
+        confirm = nil
         connectedDeviceID = nil
         connectionGeneration = UUID()
         tftHotspotRecovery = nil
@@ -336,7 +359,7 @@ final class AppModel: ObservableObject {
             deviceTitle = model
         }
         autoSelectProfile(for: identity.serial)
-        appendLog("[ID] SN=\(identity.serial) savedKey=\(identity.savedKey) auth=\(Hex.string(Data(identity.authParameter)))")
+        appendLog("[ID] SN=\(identity.maskedSerial) savedKey=\(identity.savedKey) 认证参数长度 \(identity.authParameter.count)")
         status = identity.savedKey ? "已读取车辆身份，可使用已保存密钥登录" : "已读取车辆身份，需要临时配对"
         // 不自动登录：车端可能已换密钥，自动发 0x5D 会占住请求槽，
         // 还会把连接拖到车端主动断开，导致来不及配对。
@@ -354,9 +377,86 @@ final class AppModel: ObservableObject {
 
     // MARK: - 认证
 
+    deinit { sessionTask?.cancel() }
+
+    private func startSessionTasks() {
+        sessionTask?.cancel()
+        guard let session = vehicleSession else { return }
+        sessionTask = Task { [weak self] in
+            if self?.canUseMzMixControls == true {
+                // 认证回调可能早于登录任务释放请求队列。
+                while self?.vehicleSession == session && self?.canRunMaintenance != true {
+                    do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+                }
+                guard !Task.isCancelled, self?.vehicleSession == session else { return }
+                await self?.probeLighting(session)
+                guard !Task.isCancelled, self?.vehicleSession == session else { return }
+                await self?.restoreDisplayIfSupported(session)
+            }
+            while !Task.isCancelled && self?.vehicleSession == session {
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                guard !Task.isCancelled, self?.vehicleSession == session else { return }
+                await self?.keepAlive(session)
+            }
+        }
+    }
+
+    var canRunMaintenance: Bool {
+        vehicleSession != nil && isOperationIdle && confirm == nil && tftHotspotRecovery == nil
+    }
+
+    private func keepAlive(_ session: VehicleSession) async {
+        guard canRunMaintenance, session == vehicleSession else { return }
+        extraBusy = true
+        defer { extraBusy = false }
+        // 不支持功率峰值的仪表可能不回应。保活超时不应断开连接或取消用户的操作。
+        _ = try? await client.sendDiagnostic(PowerPeak.readRequest(), session: session,
+                                             timeout: 2, matches: { PowerPeak.isReply($0) })
+    }
+
+    private func probeLighting(_ session: VehicleSession) async {
+        guard canRunMaintenance, vehicleSession == session, canUseMzMixControls,
+              !lightingLoaded else { return }
+        extraBusy = true
+        defer { extraBusy = false }
+        do {
+            let reply = try await client.sendDiagnostic(LightingProtocol.readRequest(), session: session,
+                                                         timeout: 2, matches: { LightingProtocol.isReply($0) })
+            guard !Task.isCancelled, vehicleSession == session, canUseMzMixControls else { return }
+            let settings = try LightingProtocol.settings(from: reply)
+            acceptLighting(settings)
+            appendLog("[EBS] 已读取灯效设置，协议版本 \(settings.protocolVersion)")
+        } catch {
+            guard !Task.isCancelled, vehicleSession == session else { return }
+            appendLog("[EBS] 未检测到灯效协议，可手动读取")
+        }
+    }
+
+    private func restoreDisplayIfSupported(_ session: VehicleSession) async {
+        guard canRunMaintenance, vehicleSession == session, displayRestore.consume(for: session),
+              canUseMzMixControls, selfTestOK == true else { return }
+        extraBusy = true
+        defer { extraBusy = false }
+        do {
+            // 先读取并验证协议版本。不支持的原厂仪表不会收到设置命令。
+            let reply = try await client.sendDiagnostic(DisplayCap.readRequest(), session: session,
+                                                         timeout: 2, matches: DisplayCap.isReply)
+            let enabled = try DisplayCap.enabled(from: reply)
+            guard !Task.isCancelled, vehicleSession == session, canUseMzMixControls else { return }
+            let state = enabled ? true : try await client.setDisplayCap(true, for: session)
+            guard !Task.isCancelled, vehicleSession == session else { return }
+            displayCapEnabled = state
+            appendLog("[F7] 已确认表显修复开启")
+        } catch {
+            guard vehicleSession == session, !Task.isCancelled else { return }
+            appendLog("[F7] 未确认表显修复状态，请手动读取。\(error.localizedDescription)")
+        }
+    }
+
     func loginWithSavedKey() {
-        guard !busy else { return }
-        guard let identity, let device = connectedDeviceID else { return }
+        guard isOperationIdle else { return }
+        guard identity != nil, let device = connectedDeviceID else { return }
+        let generation = connectionGeneration
         guard connected else {
             alert = AlertState(title: "连接已断开", message: "请重新连接车辆后再认证。")
             return
@@ -372,13 +472,16 @@ final class AppModel: ObservableObject {
             defer { busy = false }
             do {
                 try await client.login(key: key)
+                guard generation == connectionGeneration, connectedDeviceID == device else { return }
                 keyStore.touch(for: device)
                 refreshSavedKeys()
                 authenticated = true
                 status = "认证成功，可以执行固件操作"
                 appendLog("[AUTH] 使用本机密钥完成认证")
             } catch {
+                guard generation == connectionGeneration else { return }
                 authenticated = false
+                sessionTask?.cancel()
                 status = error.localizedDescription
                 appendLog("[AUTH] 失败：\(error.localizedDescription)")
                 alert = AlertState(
@@ -390,7 +493,7 @@ final class AppModel: ObservableObject {
     }
 
     func pair() {
-        guard identity != nil, !busy else { return }
+        guard identity != nil, isOperationIdle else { return }
         confirm = ConfirmState(
             title: "确认临时配对",
             message: "配对会更新车辆保存的 BLE 密钥，需要在 60 秒内按下车辆按键确认。成功后密钥保存在本机 Keychain。",
@@ -401,8 +504,9 @@ final class AppModel: ObservableObject {
     }
 
     private func executePairing() {
-        guard connected, !busy else { return }
+        guard connected, isOperationIdle else { return }
         guard let device = connectedDeviceID, let identity else { return }
+        let generation = connectionGeneration
         busy = true
         status = "正在准备临时配对…"
         Task {
@@ -414,6 +518,7 @@ final class AppModel: ObservableObject {
             }
             do {
                 let key = try await client.pair()
+                guard generation == connectionGeneration, connectedDeviceID == device else { return }
                 keyStore.save(key, name: deviceTitle, serial: identity.serial, for: device)
                 refreshSavedKeys()
                 hasSavedKey = true
@@ -422,6 +527,7 @@ final class AppModel: ObservableObject {
                 appendLog("[PAIR] 临时配对成功，密钥已写入 Keychain")
                 alert = AlertState(title: "配对成功", message: "车辆密钥已保存。下次连接后，点「使用本机密钥登录」完成认证。")
             } catch {
+                guard generation == connectionGeneration, connectedDeviceID == device else { return }
                 status = error.localizedDescription
                 appendLog("[PAIR] 失败：\(error.localizedDescription)")
                 alert = AlertState(title: "配对失败", message: error.localizedDescription)
@@ -716,7 +822,7 @@ final class AppModel: ObservableObject {
             alert = AlertState(title: "车辆或固件方案已改变", message: "请重新确认要写入的固件。")
             return
         }
-        guard validateWrite(kind) else { return }
+        guard validateWrite(kind), let writeSession = vehicleSession else { return }
         busy = true
         progress = 0
         otaStartedAt = Date()
@@ -812,6 +918,9 @@ final class AppModel: ObservableObject {
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 status = "已发送重启请求，等待仪表重启。当前固件版本待核对。"
                 appendLog("===== 传输及校验完成，已发送重启请求 =====")
+                if displayRestore.schedule(after: writeSession) {
+                    appendLog("[F7] 同一辆 MZMIX2024 重连并认证后将自动开启表显修复")
+                }
             } catch let batteryError as FirmwareWriteBattery.CheckError {
                 stage = "已阻止写入"
                 progressDetail = ""
@@ -1369,7 +1478,7 @@ final class AppModel: ObservableObject {
     private var logFlushTask: Task<Void, Never>?
 
     func appendLog(_ text: String) {
-        pendingLogs.append("[\(Self.logTimeFormatter.string(from: Date()))] \(text)")
+        pendingLogs.append("[\(Self.logTimeFormatter.string(from: Date()))] \(DiagnosticLogPrivacy.redact(text))")
         flushLogs()
     }
 
@@ -1380,7 +1489,7 @@ final class AppModel: ObservableObject {
         }
         // Raw frames can arrive in bursts. Batch those publications while keeping
         // connection, authentication and operation results visible immediately.
-        pendingLogs.append("[\(Self.logTimeFormatter.string(from: Date()))] \(text)")
+        pendingLogs.append("[\(Self.logTimeFormatter.string(from: Date()))] \(DiagnosticLogPrivacy.redact(text))")
         if pendingLogs.count >= Self.logLineLimit {
             flushLogs()
             return

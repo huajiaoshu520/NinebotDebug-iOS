@@ -273,6 +273,7 @@ final class NetworkTcpConnection: TftTcpConnection, @unchecked Sendable {
     private var connection: NWConnection?
     private var connectTimer: DispatchWorkItem?
     private var opened = false
+    private var closed = false
     private var failureReason: String?
     private var localNetworkDenied = false
 
@@ -291,9 +292,21 @@ final class NetworkTcpConnection: TftTcpConnection, @unchecked Sendable {
     }
 
     func open() async throws {
-        try Task.checkCancellation()
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            try await openSocket()
+        } onCancel: {
+            self.close()
+        }
+    }
+
+    private func openSocket() async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            queue.async {
+            queue.async { [self] in
+                guard !self.closed else {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
                 guard self.connection == nil, !self.opened else {
                     continuation.resume(throwing: BLEError.message("这条连接已经用过了"))
                     return
@@ -324,10 +337,14 @@ final class NetworkTcpConnection: TftTcpConnection, @unchecked Sendable {
                         self.localNetworkDenied = false
                         settle(.success(()))
                         self.receiveLoop(connection)
+                    case .waiting(.posix(.ECANCELED)), .failed(.posix(.ECANCELED)):
+                        settle(.failure(CancellationError()))
+                        connection.cancel()
                     case .waiting(let error):
                         // 没有路由、没有「本地网络」权限时会一直停在这里：记下原因，等超时再报错
                         self.failureReason = Self.describe(error)
-                        self.localNetworkDenied = connection.currentPath?.unsatisfiedReason == .localNetworkDenied
+                        self.localNetworkDenied = self.localNetworkDenied
+                            || connection.currentPath?.unsatisfiedReason == .localNetworkDenied
                             || Self.isPermissionError(error)
                     case .failed(let error):
                         self.failureReason = Self.describe(error)
@@ -339,7 +356,7 @@ final class NetworkTcpConnection: TftTcpConnection, @unchecked Sendable {
                     case .cancelled:
                         let reason = self.failureReason ?? ""
                         self.inbound.close(reason: reason)
-                        settle(.failure(self.connectFailure(address, reason: reason, path: connection.currentPath)))
+                        settle(.failure(CancellationError()))
                         connection.stateUpdateHandler = nil
                     default:
                         break
@@ -362,20 +379,21 @@ final class NetworkTcpConnection: TftTcpConnection, @unchecked Sendable {
         if localNetworkDenied || path?.unsatisfiedReason == .localNetworkDenied {
             return TftWiFiOTAClient.ConnectionError.localNetworkDenied
         }
-        return BLEError.message("连不上车机 \(address)\(reason.isEmpty ? "" : "（\(reason)）")。"
-                                + "请确认 iPhone 已加入车机的 Wi-Fi 热点，并允许 App 访问本地网络。")
+        return TftWiFiOTAClient.ConnectionError.unavailable(
+            "连不上车机 \(address)\(reason.isEmpty ? "" : "（\(reason)）")。"
+                + "请确认 iPhone 已加入车机的 Wi-Fi 热点，并允许 App 访问本地网络。")
     }
 
     private static func isPermissionError(_ error: NWError) -> Bool {
-        if case .posix(.EPERM) = error { return true }
-        return false
+        guard case .posix(let code) = error else { return false }
+        return code == .EPERM || code == .EACCES
     }
 
     private static func describe(_ error: NWError) -> String {
         switch error {
         case .posix(let code):
             switch code {
-            case .EPERM: return "没有本地网络权限"
+            case .EPERM, .EACCES: return "没有本地网络权限"
             case .ENETDOWN: return "网络路径不可用，Network is down（\(code.rawValue)）"
             case .ENETUNREACH, .EHOSTUNREACH, .ENETRESET: return "仪表网络路径不可达（\(code.rawValue)）"
             case .ECONNREFUSED: return "车机没有开 Wi-Fi 刷写服务（端口被拒绝）"
@@ -441,6 +459,7 @@ final class NetworkTcpConnection: TftTcpConnection, @unchecked Sendable {
 
     func close() {
         queue.async {
+            self.closed = true
             self.connection?.cancel()
             self.connection = nil
             self.inbound.close(reason: self.failureReason)

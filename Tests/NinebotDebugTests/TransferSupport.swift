@@ -20,6 +20,7 @@ final class PipeConnection: TftTcpConnection {
     var muteAfterResponses: Int?
     /// 模拟真实连接可能延迟投递应答。默认按仪表模型的顺序立即投递。
     var transformResponses: ((Data, [Data]) -> [Data])?
+    var openError: Error?
     var failingSendCommand: Int?
 
     private(set) var openedCount = 0
@@ -35,6 +36,7 @@ final class PipeConnection: TftTcpConnection {
 
     func open() async throws {
         openedCount += 1
+        if let openError { throw openError }
         guard !dash.closed else { throw BLEError.message("连不上车机（模拟：车机没有在听）") }
         open = true
     }

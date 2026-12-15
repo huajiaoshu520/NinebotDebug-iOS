@@ -485,3 +485,135 @@ final class TftWiFiOtaTransferTests: XCTestCase {
         XCTAssertLessThan(548, 1024 - TftWiFiOta.packetSize)
     }
 }
+
+final class TftWiFiConnectionRetryTests: XCTestCase {
+    private let host = "192.168.1.1"
+
+    private final class Attempts {
+        let dash = TftMockDash()
+        var pipes: [PipeConnection] = []
+        var failures: [Error] = []
+        var failingSendCommand: Int?
+
+        var client: TftWiFiOTAClient {
+            TftWiFiOTAClient { [self] _ in
+                let pipe = PipeConnection(dash: dash)
+                if !failures.isEmpty { pipe.openError = failures.removeFirst() }
+                pipe.failingSendCommand = failingSendCommand
+                pipes.append(pipe)
+                return pipe
+            }
+        }
+
+        func assertClosed(_ count: Int, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertEqual(pipes.count, count, file: file, line: line)
+            XCTAssertTrue(pipes.allSatisfy { $0.openedCount == 1 && $0.closedByClient }, file: file, line: line)
+        }
+    }
+
+    func testProbeOpensThreeFreshConnectionsAndSendsNothing() async throws {
+        let attempts = Attempts()
+        attempts.failures = [TftWiFiOTAClient.ConnectionError.unavailable("暂未就绪"),
+                             TftWiFiOTAClient.ConnectionError.unavailable("仍未就绪")]
+        let clock = ContinuousClock()
+        let start = clock.now
+        try await attempts.client.testConnection(host: host)
+        XCTAssertGreaterThanOrEqual(start.duration(to: clock.now), .milliseconds(800))
+        attempts.assertClosed(3)
+        XCTAssertTrue(attempts.pipes.allSatisfy { $0.receivedFrames.isEmpty })
+    }
+
+    func testWriteStopsAfterThirdFailureAndReportsLastReason() async {
+        let attempts = Attempts()
+        attempts.failures = (1...3).map { TftWiFiOTAClient.ConnectionError.unavailable("失败 \($0)") }
+        do {
+            try await attempts.client.write(firmware: Reference.firmware(count: 300), host: host,
+                                            validateConnection: { XCTFail("没有连上仪表") },
+                                            onBegin: { XCTFail("不得发送 BEGIN") },
+                                            onStage: { _ in }, onProgress: { _, _, _ in })
+            XCTFail("不能继续尝试第四次连接")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "失败 3")
+        }
+        attempts.assertClosed(3)
+        XCTAssertEqual(attempts.dash.beginCount, 0)
+    }
+
+    func testWriteValidatesOnceOnSuccessfulRetryBeforeBegin() async throws {
+        let attempts = Attempts()
+        attempts.failures = [TftWiFiOTAClient.ConnectionError.unavailable("尚未开始监听")]
+        var stages: [String] = []
+        let firmware = Reference.firmware(count: 300)
+        try await attempts.client.write(firmware: firmware, host: host, validateConnection: {
+            XCTAssertEqual(attempts.pipes.count, 2)
+            XCTAssertEqual(attempts.dash.beginCount, 0)
+            stages.append("validate")
+        }, onBegin: { stages.append("begin") }, onStage: { _ in }, onProgress: { _, _, _ in })
+        attempts.assertClosed(2)
+        XCTAssertEqual(stages, ["validate", "begin"])
+        XCTAssertEqual(attempts.dash.beginCount, 1)
+        XCTAssertEqual(attempts.dash.stream, firmware)
+    }
+
+    func testCancellationAndPermissionDenialAreFinal() async {
+        for failure: Error in [CancellationError(), TftWiFiOTAClient.ConnectionError.localNetworkDenied] {
+            let attempts = Attempts()
+            attempts.failures = [failure]
+            do {
+                try await attempts.client.testConnection(host: host)
+                XCTFail("取消或未授权时必须停止")
+            } catch {
+                XCTAssertEqual(error.localizedDescription, failure.localizedDescription)
+            }
+            attempts.assertClosed(1)
+        }
+    }
+
+    func testCancellationBetweenAttemptsStopsBeforeCreatingAnotherConnection() async {
+        let attempts = Attempts()
+        attempts.failures = [TftWiFiOTAClient.ConnectionError.unavailable("尚未开始监听")]
+        let task = Task { [host] in
+            try await attempts.client.testConnection(host: host) { stage in
+                if stage.contains("重试") { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+        }
+        do {
+            try await task.value
+            XCTFail("已取消任务不应再次连接")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+        attempts.assertClosed(1)
+    }
+
+    func testValidationFailureAfterOpenNeverReconnects() async {
+        let attempts = Attempts()
+        do {
+            try await attempts.client.write(firmware: Reference.firmware(count: 300), host: host,
+                                            validateConnection: {
+                throw TftWiFiOTAClient.ConnectionError.unavailable("连接目标已改变")
+            }, onBegin: { XCTFail("不得发送 BEGIN") }, onStage: { _ in }, onProgress: { _, _, _ in })
+            XCTFail("复核失败必须停止")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "连接目标已改变")
+        }
+        attempts.assertClosed(1)
+        XCTAssertEqual(attempts.dash.beginCount, 0)
+    }
+
+    func testBeginAndTransferFailuresNeverReconnect() async {
+        for command in [TftWiFiOta.cmdIapBegin, TftWiFiOta.cmdIapWrite, TftWiFiOta.cmdIapCrc, TftWiFiOta.cmdIapReset] {
+            let attempts = Attempts()
+            attempts.failingSendCommand = command
+            do {
+                try await attempts.client.write(firmware: Reference.firmware(count: 300), host: host,
+                                                onStage: { _ in }, onProgress: { _, _, _ in })
+                XCTFail("发送失败后不得重连")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains("模拟发送失败"), error.localizedDescription)
+            }
+            attempts.assertClosed(1)
+            XCTAssertFalse(attempts.dash.installed)
+        }
+    }
+}

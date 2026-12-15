@@ -12,9 +12,10 @@ final class FirmwareSelectionTests: XCTestCase {
         let id = UUID()
         let serial = code + "0000000000"
         model.client.onRestoredConnection?(id, serial)
+        let generation = UUID()
         model.client.onIdentity?(id, VehicleIdentity(savedKey: false, authParameter: [],
-                                                     serialBytes: Data(serial.utf8), serial: serial))
-        if authenticated { model.client.onAuthenticated?() }
+                                                     serialBytes: Data(serial.utf8), serial: serial), generation)
+        if authenticated { model.client.onAuthenticated?(generation) }
         model.selfTestOK = true
         return model
     }
@@ -26,7 +27,7 @@ final class FirmwareSelectionTests: XCTestCase {
         XCTAssertEqual(model.profile, .f90m)
         model.requestWrite(.disStock)
         XCTAssertNil(model.confirm)
-        model.client.onAuthenticated?()
+        model.authenticated = true
         model.selfTestOK = false
         XCTAssertNotNil(model.writeRestriction(.disStock))
         model.selfTestOK = true
@@ -76,6 +77,67 @@ final class FirmwareSelectionTests: XCTestCase {
         last.onConfirm()
         XCTAssertEqual(model.alert?.title, "车辆或固件方案已改变")
         XCTAssertFalse(model.busy)
+    }
+
+    @MainActor
+    func testChangingProfilesAndBackInvalidatesWrite() async throws {
+        let model = vehicle("ZZZZ")
+        model.selectFirmwareProfile(.f90m)
+        model.requestWrite(.disStock)
+        try XCTUnwrap(model.confirm).onConfirm()
+        model.selectFirmwareProfile(.nzmix)
+        model.selectFirmwareProfile(.f90m)
+        try await Task.sleep(for: .milliseconds(550))
+        XCTAssertNil(model.confirm)
+        XCTAssertFalse(model.busy)
+    }
+
+    @MainActor
+    func testNewConnectionToSameVehicleDoesNotInheritAuthentication() async throws {
+        let model = vehicle("1RDA")
+        let previous = try XCTUnwrap(model.vehicleSession)
+        let current = UUID()
+        model.requestWrite(.disStock)
+        XCTAssertNotNil(model.confirm)
+        model.client.onIdentity?(previous.deviceID, try XCTUnwrap(model.identity), current)
+        model.client.onAuthenticated?(previous.generation)
+        XCTAssertFalse(model.authenticated)
+        XCTAssertNil(model.confirm)
+        model.client.onAuthenticated?(current)
+        XCTAssertEqual(model.vehicleSession?.generation, current)
+    }
+
+    @MainActor
+    func testOldAuthenticationAndDiagnosticConfirmationExpireOnDisconnect() async throws {
+        let model = vehicle("ZZZZ", authenticated: false)
+        let frame = try DiagnosticFrame(hex: "5AA5013E01021201")
+        model.client.onAuthenticated?(UUID())
+        XCTAssertNil(model.vehicleSession)
+        model.requestDiagnostic(frame)
+        XCTAssertNil(model.confirm)
+        model.authenticated = true
+        let session = try XCTUnwrap(model.vehicleSession)
+        XCTAssertTrue(model.canRunMaintenance)
+        model.selfTestOK = false
+        model.requestDiagnostic(frame)
+        XCTAssertNil(model.confirm)
+        model.selfTestOK = true
+        model.requestDiagnostic(frame)
+        let confirmation = try XCTUnwrap(model.confirm)
+        XCTAssertTrue(confirmation.destructive)
+        XCTAssertFalse(model.busy)
+        XCTAssertFalse(model.canRunMaintenance)
+        model.diagnosticReply = "test"
+        model.batteryProfile.record(try XCTUnwrap(BfgProfile(raw: 0x52)), for: session)
+        model.client.onDisconnected?(session.deviceID, "test")
+        model.client.onAuthenticated?(session.generation)
+        confirmation.onConfirm()
+        XCTAssertNil(model.confirm)
+        XCTAssertNil(model.vehicleSession)
+        XCTAssertNil(model.batteryProfile.current)
+        XCTAssertTrue(model.diagnosticReply.isEmpty)
+        XCTAssertFalse(model.busy)
+        XCTAssertFalse(model.canRunMaintenance)
     }
 
     @MainActor
@@ -143,6 +205,7 @@ final class FirmwareSelectionTests: XCTestCase {
         XCTAssertEqual(model.profile, .mzmix25)
         for flag in [\AppModel.busy, \AppModel.extraBusy, \AppModel.throttleBusy] {
             model[keyPath: flag] = true
+            XCTAssertFalse(model.canRunMaintenance)
             model.selectFirmwareProfile(.nzmix)
             XCTAssertEqual(model.profile, .mzmix25)
             model.requestWrite(.disStock)

@@ -81,8 +81,8 @@ final class VehicleBLEClient: NSObject {
     var onStatus: ((String) -> Void)?
     var onLog: ((String) -> Void)?
     var onRestoredConnection: ((UUID, String) -> Void)?
-    var onIdentity: ((UUID, VehicleIdentity) -> Void)?
-    var onAuthenticated: (() -> Void)?
+    var onIdentity: ((UUID, VehicleIdentity, UUID) -> Void)?
+    var onAuthenticated: ((UUID) -> Void)?
     var onDisconnected: ((UUID?, String) -> Void)?
     var onScanUpdate: (([ScanHit]) -> Void)?
     var onScanFinished: (() -> Void)?
@@ -330,7 +330,7 @@ final class VehicleBLEClient: NSObject {
                 throw BLEError.message("蓝牙连接已改变，请重试")
             }
             self.identity = vehicle
-            DispatchQueue.main.async { self.onIdentity?(deviceID, vehicle) }
+            DispatchQueue.main.async { self.onIdentity?(deviceID, vehicle, connection) }
         }
         return vehicle
     }
@@ -415,6 +415,7 @@ final class VehicleBLEClient: NSObject {
     }
 
     private func authenticate(_ identity: VehicleIdentity) async throws {
+        let connection = try await runOnQueue { self.connectionID }
         let reply = try await performRequest(
             initial: false,
             timeout: 6,
@@ -422,11 +423,50 @@ final class VehicleBLEClient: NSObject {
             discardInvalidMAC: true,
             teardownOnTimeout: false
         ) {
+            guard self.connectionID == connection, self.identity?.serial == identity.serial else {
+                throw BLEError.message("车辆已改变，请重新认证")
+            }
             try self.sendEncryptedRequest(Hex.data("5AA50E3E045D00") + identity.serialBytes)
         }
         guard reply.u8(6) == 1 else { throw BLEError.message("车辆拒绝认证") }
-        self.authenticated = true
-        DispatchQueue.main.async { self.onAuthenticated?() }
+        try await runOnQueue {
+            guard self.connectionID == connection, self.identity?.serial == identity.serial else {
+                throw BLEError.message("车辆已改变，请重新认证")
+            }
+            self.authenticated = true
+            DispatchQueue.main.async { self.onAuthenticated?(connection) }
+        }
+    }
+
+    // 诊断与电量表共用认证后的请求队列，不把原始诊断数据写进运行日志。
+    func sendDiagnostic(
+        _ frame: Data, session: VehicleSession, expectedConnection: UUID? = nil,
+        timeout: TimeInterval = 4, matches: @escaping (Data) -> Bool
+    ) async throws -> Data {
+        try Task.checkCancellation()
+        guard frame.count >= 7, frame.starts(with: [0x5A, 0xA5]), frame.u8(2) + 7 == frame.count,
+              frame.u8(3) == Self.protocolBtId,
+              expectedConnection == nil || expectedConnection == session.generation else {
+            throw BLEError.message("诊断帧格式错误或连接已改变")
+        }
+        let reply = try await performRequest(
+            initial: false, timeout: timeout, predicate: matches,
+            teardownOnTimeout: false, reportTimeoutStatus: false, logTraffic: false
+        ) {
+            try self.requireDiagnosticSession(session)
+            guard !self.busy else { throw BLEError.message("请等待当前操作结束") }
+            try self.sendEncryptedRequest(frame)
+        }
+        try Task.checkCancellation()
+        try await runOnQueue { try self.requireDiagnosticSession(session) }
+        return reply
+    }
+
+    private func requireDiagnosticSession(_ session: VehicleSession) throws {
+        try requireFirmwareConnection(session.generation)
+        guard peripheral?.identifier == session.deviceID, identity?.serial == session.serial else {
+            throw BLEError.message("车辆已改变，请重新认证")
+        }
     }
 
     // MARK: - 灯条
@@ -687,13 +727,14 @@ final class VehicleBLEClient: NSObject {
         try await updateDisplayCap(nil)
     }
 
-    func setDisplayCap(_ enabled: Bool) async throws -> Bool {
-        try await updateDisplayCap(enabled)
+    func setDisplayCap(_ enabled: Bool, for vehicle: VehicleSession? = nil) async throws -> Bool {
+        try await updateDisplayCap(enabled, for: vehicle)
     }
 
-    private func updateDisplayCap(_ enabled: Bool?) async throws -> Bool {
+    private func updateDisplayCap(_ enabled: Bool?, for vehicle: VehicleSession? = nil) async throws -> Bool {
         try Task.checkCancellation()
         let session = try await runOnQueue {
+            if let vehicle { try self.requireDiagnosticSession(vehicle) }
             guard self.authenticated, self.identity?.serial.hasPrefix("0WDA") == true,
                   let session = self.encryption else {
                 throw BLEError.message("请连接并认证 MZMIX2024")
@@ -1028,8 +1069,11 @@ final class VehicleBLEClient: NSObject {
         }
         defer { queue.sync { busy = false } }
 
+        guard let length = UInt32(exactly: firmware.count), length > 0 else {
+            throw BLEError.message("TFT 固件为空或超出协议大小限制")
+        }
         let checksum = ninebotIapChecksum(firmware)
-        var beginData = Data.le32(UInt32(firmware.count))
+        var beginData = Data.le32(length)
         beginData.append(md5(firmware))
         onStage("TFT OTA：trans_mode=5，IAP BEGIN，size=\(firmware.count)")
 

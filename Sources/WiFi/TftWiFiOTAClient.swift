@@ -9,10 +9,24 @@ import Network
 struct TftWiFiOTAClient {
     enum ConnectionError: LocalizedError {
         case localNetworkDenied
+        case unavailable(String)
 
         var errorDescription: String? {
-            "没有「本地网络」权限：请到系统设置的「隐私与安全性 → 本地网络」中允许 No.9调试。"
+            switch self {
+            case .localNetworkDenied:
+                return "没有「本地网络」权限：请到系统设置的「隐私与安全性 → 本地网络」中允许 No.9调试。"
+            case .unavailable(let reason):
+                return reason
+            }
         }
+    }
+
+    private let makeConnection: (String) -> TftTcpConnection
+
+    init(makeConnection: @escaping (String) -> TftTcpConnection = {
+        NetworkTcpConnection(host: $0, connectTimeout: 8)
+    }) {
+        self.makeConnection = makeConnection
     }
 
     struct Timing {
@@ -53,18 +67,19 @@ struct TftWiFiOTAClient {
         var events = Events(onStage: onStage, onProgress: onProgress)
         events.validateConnection = validateConnection
         events.onConnected = onBegin
-        try await Self.transfer(firmware: firmware, connection: instrumentConnection(host: host), events: events)
+        try await Self.transfer(firmware: firmware, openConnection: {
+            try await openInstrumentConnection(host: host, onStage: onStage)
+        }, events: events)
     }
 
     func testConnection(host: String, onStage: (String) -> Void = { _ in }) async throws {
-        let connection = try instrumentConnection(host: host)
-        defer { connection.close() }
         onStage("正在测试仪表 TCP \(host):\(TftWiFiOta.tcpPort)…")
-        try await connection.open()
+        let connection = try await openInstrumentConnection(host: host, onStage: onStage)
+        defer { connection.close() }
         try Task.checkCancellation()
     }
 
-    private func instrumentConnection(host: String) throws -> NetworkTcpConnection {
+    private func openInstrumentConnection(host: String, onStage: (String) -> Void) async throws -> TftTcpConnection {
         guard let address = IPv4Address(host) else { throw BLEError.message("仪表 Wi-Fi 地址无效") }
         // 与仪表的 BLE 地址解析保持一致，只允许私有和链路本地 IPv4 地址。
         let octets = Array(address.rawValue)
@@ -73,12 +88,41 @@ struct TftWiFiOTAClient {
             || (octets[0] == 192 && octets[1] == 168)
             || (octets[0] == 169 && octets[1] == 254)
         guard isLocal, octets[3] != 0, octets[3] != 255 else { throw BLEError.message("仪表 Wi-Fi 地址无效") }
-        // 第一次建连时给 iOS 留出询问「本地网络」权限的时间。
-        return NetworkTcpConnection(host: host, connectTimeout: 25)
+        // 热点可能先于仪表 TCP 服务就绪。仅重试初次建连，最多 3 × 8 秒 + 2 × 400 毫秒。
+        let maxAttempts = 3
+        var attempt = 1
+        while true {
+            try Task.checkCancellation()
+            do {
+                return try await Self.open(makeConnection(host))
+            } catch ConnectionError.unavailable(let reason) where attempt < maxAttempts {
+                try Task.checkCancellation()
+                attempt += 1
+                onStage("仪表 TCP 暂未连通，准备重试（\(attempt)/\(maxAttempts)）：\(reason)")
+                try await Task.sleep(for: .milliseconds(400))
+            }
+        }
+    }
+
+    private static func open(_ connection: TftTcpConnection) async throws -> TftTcpConnection {
+        do {
+            try await connection.open()
+            return connection
+        } catch {
+            connection.close()
+            try Task.checkCancellation()
+            throw error
+        }
     }
 
     static func transfer(firmware: Data, connection: TftTcpConnection,
                          timing: Timing = .production, events: Events = Events()) async throws {
+        try await transfer(firmware: firmware, openConnection: { try await open(connection) },
+                           timing: timing, events: events)
+    }
+
+    private static func transfer(firmware: Data, openConnection: () async throws -> TftTcpConnection,
+                                 timing: Timing = .production, events: Events) async throws {
         guard !firmware.isEmpty else { throw BLEError.message("TFT 固件为空") }
         guard let firmwareSize = UInt32(exactly: firmware.count) else {
             throw BLEError.message("TFT 固件大小超出协议限制")
@@ -86,9 +130,10 @@ struct TftWiFiOTAClient {
         let packetCount = (firmware.count + TftWiFiOta.packetSize - 1) / TftWiFiOta.packetSize
         var stream = TftResponseStream()
 
+        try Task.checkCancellation()
+        let connection = try await openConnection()
         defer { connection.close() }
         try Task.checkCancellation()
-        try await connection.open()
         try await events.validateConnection()
         try Task.checkCancellation()
         events.onConnected()
