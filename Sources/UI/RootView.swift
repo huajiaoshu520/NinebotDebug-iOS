@@ -1172,7 +1172,7 @@ struct RootView: View {
         } header: {
             Text("关于")
         } footer: {
-            Text("基于上游 Android 2.8.8 的 SwiftUI + CoreBluetooth 移植。固件写入有风险，请确认车型与固件包匹配。")
+            Text("SwiftUI + CoreBluetooth 移植，已同步 Android 2.8.10 的 DIS 恢复包。固件写入有风险，请确认车型与固件包匹配。")
         }
     }
 

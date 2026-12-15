@@ -37,7 +37,7 @@ enum FirmwareProfile: String, CaseIterable, Identifiable {
         case .mzmix25: return "MZ MIX 25 v3.1.5"
         case .f2z110: return "F2z 110 v865"
         case .f2z110max: return "F2z 110 Max v2401"
-        case .nzmix: return "NZMIX DIS v3.18 / v3.14"
+        case .nzmix: return "NZMIX DIS V1.3.14"
         case .f90m: return "F90M DIS v2.5.11"
         }
     }
@@ -45,7 +45,7 @@ enum FirmwareProfile: String, CaseIterable, Identifiable {
     var disWriteTitle: String {
         switch self {
         case .mzmax2025: return "写入 DIS 候选显示固件"
-        case .nzmix: return "写入 DIS 显示固件 v3.14"
+        case .nzmix: return "写入 DIS 显示固件 V1.3.14"
         case .f90m: return "写入 DIS 速度固件 v2.5.11"
         default: return "写入显示解锁"
         }
@@ -58,9 +58,9 @@ enum FirmwareProfile: String, CaseIterable, Identifiable {
         case .mmax110mk2:
             return "上游收录的用户提供原厂 DIS 包，仅用于序列号以 2VDA 开头的 MMAX110 Mk2。实车写入待验证。"
         case .nzmix:
-            return "两份固件由 Zeus 提供，目标板兼容性待验证。v3.18 原厂包仅供核对哈希，封装校验未通过，暂不可用于恢复。"
+            return "V1.3.14 原厂包由上游用户提供，显示固件由 Zeus 提供。可浏览和校验。内置写入需先核对该车型的序列号前缀，实车写入待验证。"
         case .f90m:
-            return "第三方用户上传固件，封装校验通过。目标车型、目标板和实车写入待验证，暂无原厂恢复包。"
+            return "V2.5.11 原厂包和第三方速度固件可浏览和校验。内置写入需先核对该车型的序列号前缀，实车写入待验证。"
         default:
             return nil
         }
@@ -248,17 +248,24 @@ enum FirmwareCatalog {
     )
 
     static let nzmixStock = FirmwareAsset(
-        fileName: "NZMIX_DIS_v318_stock.bin",
-        sha256: "1e38af0528ecd3727ba160701afa93f089bee0ffbb3f7b97a86c382d15760cd5",
-        plainSha256: nil,
-        size: 102_408, label: "NZMIX 原厂 DIS v3.18（Zeus 提供，仅核对哈希）", thirdParty: true
+        fileName: "NZMIX_DIS_v314_stock.bin",
+        sha256: "3ac421aebd2fadc6026a8daa559b51108f7b76c91d9940c55c7da5866c98d380",
+        plainSha256: "ee60df47c1985ae3d30fab42881c43b378d1c4472060e0b5db9b44b0ff2f3b44",
+        size: 102_408, label: "NZMIX DIS V1.3.14 原厂（用户提供）", thirdParty: true
     )
 
     static let nzmixDisplay = FirmwareAsset(
         fileName: "NZMIX_DIS_v314_displayv4.bin",
         sha256: "d074a84e0ce663bb2f620964222ac7c4d69b177df6d53a136374b70f42503d67",
         plainSha256: "9fcc92dbf17f647a59ad0ef94f72695950831e8bee81d01b11025caf1effc063",
-        size: 102_408, label: "NZMIX DIS v3.14 displayv4（Zeus 提供，未实车验证）", thirdParty: true
+        size: 102_408, label: "NZMIX DIS V1.3.14 displayv4（Zeus 提供，未实车验证）", thirdParty: true
+    )
+
+    static let f90mStock = FirmwareAsset(
+        fileName: "F90M_DIS_v2_5_11_stock.bin",
+        sha256: "f81b55eac73154d1d172dd04fd499adad5d2af99d95bb5639476117db5721e17",
+        plainSha256: "197f56f701a15fd242031e18b0c829b640e6e97f484a795bcb25d4d8fe6cf667",
+        size: 103_688, label: "F90M / 老款 FZMix DIS V2.5.11 原厂（用户提供）", thirdParty: true
     )
 
     static let f90mSpeed = FirmwareAsset(
@@ -397,7 +404,7 @@ enum FirmwareCatalog {
         case .f2z110: return f2zStock
         case .f2z110max: return f2zMaxStock
         case .nzmix: return nzmixStock
-        case .f90m: return nil
+        case .f90m: return f90mStock
         }
     }
 
