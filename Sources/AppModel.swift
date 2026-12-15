@@ -1534,7 +1534,7 @@ final class AppModel: ObservableObject {
 enum WriteKind: CaseIterable {
     case disStock
     case disSpeed
-    case nzmixStandbyPink
+    case nzmixPurpleStrobe
     case disVoltageStock
     case disVoltageUnlock
     case disRescue
@@ -1562,7 +1562,7 @@ enum WriteKind: CaseIterable {
         switch self {
         case .disStock: return "DIS 原厂"
         case .disSpeed: return "DIS 显示解锁"
-        case .nzmixStandbyPink: return FirmwareCatalog.nzmixStandbyPink.label
+        case .nzmixPurpleStrobe: return FirmwareCatalog.nzmixPurpleStrobe.label
         case .disVoltageStock: return "DIS 原厂 + 时间电压"
         case .disVoltageUnlock: return "DIS 显示解锁 + 时间电压"
         case .disRescue: return "DIS F2Z 救砖"
@@ -1607,10 +1607,10 @@ enum WriteKind: CaseIterable {
                 message: "\(asset.fileName)\nsize \(asset.size)\n\(asset.thirdParty ? "⚠️ 第三方用户上传固件，请自行确认来源。\n" : "")"
                     + effect
             )
-        case .nzmixStandbyPink:
-            let asset = FirmwareCatalog.nzmixStandbyPink
+        case .nzmixPurpleStrobe:
+            let asset = FirmwareCatalog.nzmixPurpleStrobe
             return Description(title: asset.label,
-                               message: "\(asset.fileName)\n\(asset.size) 字节\n\n第三方灯效固件，仅适用于 NZMIX 的 DIS 板，实车兼容性待验证。")
+                               message: "\(asset.fileName)\n\(asset.size) 字节\n\n第三方用户上传，仅适用于 NZMIX 的 DIS 板。此包可能改变限速相关设置，实车兼容性待验证。")
         case .disVoltageStock, .disVoltageUnlock:
             let stock = (self == .disVoltageStock)
             let asset = FirmwareCatalog.voltage(for: profile, stock: stock)
@@ -1694,7 +1694,7 @@ enum WriteKind: CaseIterable {
             return FirmwareCatalog.voltage(for: profile, stock: self == .disVoltageStock)
         case .disRescue: return FirmwareCatalog.rescue(for: profile)
         case .tftStock: return FirmwareCatalog.tft(for: profile)
-        case .nzmixStandbyPink: return profile == .nzmix ? FirmwareCatalog.nzmixStandbyPink : nil
+        case .nzmixPurpleStrobe: return profile == .nzmix ? FirmwareCatalog.nzmixPurpleStrobe : nil
         case .mz3SpeedToggleFirmware: return profile == .mz3_30 ? FirmwareCatalog.mz3SpeedToggle : nil
         case .mz3TftEgg: return profile == .mz3_30 ? FirmwareCatalog.mz3TftEgg : nil
         case .mmax2TftReference: return profile == .mmax2 ? FirmwareCatalog.mmax2TftReference : nil

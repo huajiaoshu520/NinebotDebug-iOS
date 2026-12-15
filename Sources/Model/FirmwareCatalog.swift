@@ -58,7 +58,7 @@ enum FirmwareProfile: String, CaseIterable, Identifiable {
         case .mmax110mk2:
             return "用户提供的原厂 DIS 包。请核对实车为 MMAX110 Mk2（2VDA），实车写入待验证。"
         case .nzmix:
-            return "NZMIX 原厂包、Zeus 显示固件和无糖红茶的灯效包均由用户提供。请核对 DIS 型号与版本，实车兼容性待验证。"
+            return "NZMIX 原厂包、Zeus 显示固件和第三方紫色爆闪固件均由用户提供。请核对 DIS 型号与版本，实车兼容性待验证。"
         case .f90m:
             return "原厂包和第三方速度固件均为 DIS v2.5.11。请核对仪表板型号，尚未验证 FZ110 的兼容性。"
         default:
@@ -268,11 +268,11 @@ enum FirmwareCatalog {
         size: 102_408, label: "NZMIX DIS V1.3.14 displayv4（Zeus 提供，未实车验证）", thirdParty: true
     )
 
-    static let nzmixStandbyPink = FirmwareAsset(
-        fileName: "NZMIX_DIS_StandbyPinkBreathingBoost.bin",
-        sha256: "7287da3945068174fffd3726e9ca8cf05af7c2dac1401d26117a123197cb0206",
-        plainSha256: "a7c25002e0d11a50dd13ae996eac63e354a6c71dd0be8eea9857dc48bdc9c752",
-        size: 102_408, label: "NZMIX 待机粉色呼吸加速爆闪（无糖红茶提供）", thirdParty: true
+    static let nzmixPurpleStrobe = FirmwareAsset(
+        fileName: "NZMIX_DIS_ThirdParty_PurpleStrobe.bin",
+        sha256: "6066979f355701cf663248c2269c828cb62013d2e1369154fe588c48b19c8747",
+        plainSha256: "6bfe5dcad2229a80b14159939e8dcdef51fa229c2e15ca7fdd6d604913dea7db",
+        size: 102_408, label: "NZMIX 加速紫色爆闪解25（第三方用户上传）", thirdParty: true
     )
 
     static let f90mStock = FirmwareAsset(
@@ -486,7 +486,7 @@ enum FirmwareCatalog {
         case .mmax2:
             assets += [mmax2TftReference, mmax2TftCardToggle]
         case .nzmix:
-            assets.append(nzmixStandbyPink)
+            assets.append(nzmixPurpleStrobe)
         default:
             break
         }
@@ -572,7 +572,7 @@ enum FirmwareCatalog {
 
     private static let knownDISAssets = [
         mzmix25Stock.labeled("DIS 原厂 v3.1.5（MZ MIX 25 与 MZMAX2025 共用载荷）"),
-        lightingFirmware, lightingFirmwareV12, lightingFirmwareV13, lightingFirmwareV14, mz3SpeedToggle, nzmixStandbyPink,
+        lightingFirmware, lightingFirmwareV12, lightingFirmwareV13, lightingFirmwareV14, mz3SpeedToggle, nzmixPurpleStrobe,
     ] + FirmwareProfile.allCases.flatMap { profile in
         [stock(for: profile), speed(for: profile), voltage(for: profile, stock: true),
          voltage(for: profile, stock: false), rescue(for: profile)].compactMap { $0 }

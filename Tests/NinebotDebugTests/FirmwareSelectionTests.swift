@@ -258,16 +258,24 @@ final class FirmwareSelectionTests: XCTestCase {
     }
 
     @MainActor
-    func testNzMixLightingUsesTheBundledDISAssetOnlyForNzMix() async throws {
+    func testNzMixPurpleStrobeMatchesUpstreamAndIsRestrictedToNzMix() async throws {
         let model = vehicle("ZZZZ")
-        let kind = WriteKind.nzmixStandbyPink
+        let kind = WriteKind.nzmixPurpleStrobe
         XCTAssertFalse(kind.isTFT)
         model.selectFirmwareProfile(.nzmix)
         XCTAssertNil(model.writeRestriction(kind))
         let data = try kind.loadData(profile: .nzmix, customDIS: nil, customTFT: nil)
-        XCTAssertEqual(sha256Hex(data), FirmwareCatalog.nzmixStandbyPink.sha256)
+        let asset = FirmwareCatalog.nzmixPurpleStrobe
+        XCTAssertEqual(asset.fileName, "NZMIX_DIS_ThirdParty_PurpleStrobe.bin")
+        XCTAssertTrue(asset.thirdParty)
+        XCTAssertEqual(data.count, 102_408)
+        XCTAssertEqual(sha256Hex(data), "6066979f355701cf663248c2269c828cb62013d2e1369154fe588c48b19c8747")
+        XCTAssertEqual(try FirmwareCatalog.externalFirmwareLabel(sha256: sha256Hex(data), isTFT: false), asset.label)
+        XCTAssertNil(try FirmwareCatalog.externalFirmwareLabel(sha256: sha256Hex(data), isTFT: true))
+        XCTAssertNil(FirmwareCatalog.readBundled("NZMIX_DIS_StandbyPinkBreathingBoost.fw"))
         model.requestWrite(kind)
-        XCTAssertTrue(model.confirm?.message.contains(FirmwareCatalog.nzmixStandbyPink.fileName) == true)
+        XCTAssertTrue(model.confirm?.message.contains(asset.fileName) == true)
+        XCTAssertTrue(model.confirm?.message.contains("可能改变限速") == true)
         model.selectFirmwareProfile(.f90m)
         XCTAssertNotNil(model.writeRestriction(kind))
         XCTAssertThrowsError(try kind.loadData(profile: .f90m, customDIS: nil, customTFT: nil))

@@ -440,8 +440,8 @@ struct RootView: View {
                 }
 
                 if model.profile == .nzmix {
-                    firmwareButton(.nzmixStandbyPink, "写入待机粉色呼吸加速爆闪",
-                                   "NZMIX DIS · 无糖红茶提供", symbol: "lightbulb.led")
+                    firmwareButton(.nzmixPurpleStrobe, "写入加速紫色爆闪解25",
+                                   "NZMIX DIS · 第三方用户上传", symbol: "lightbulb.led")
                 }
 
                 if model.profile == .mzmix2024 {

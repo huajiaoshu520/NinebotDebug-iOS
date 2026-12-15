@@ -256,3 +256,9 @@ F2z 110 Max DIS v2401 的原厂和显示解锁包已加入校验和差异查看�
 - 写入需通过协议自检和两次确认。第二次确认再次显示固件名称。换车、切换方案或发起新写入请求后，旧确认失效。沿用 Build 101 的车辆电量保护。
 - 内置专用包保留车型检查。MMAX2 参考 TFT 仅开放给 1RDA，MZMIX2024 灯效和功率面板仅开放给 0WDA，MZ3 专用包仅开放给 4LDA 和 4LDB。0KDK 仍按 F2z 110 Max 识别，不能写入普通版 v865 或临时 TFT v342。F2z 救砖包仍只供校验。
 - 本次未改变固件内容，未做实车写入测试。
+
+## iOS 2.9.0（Build 104）
+
+- 跟随 [Android 2.9.0 Build 84](https://github.com/EVWD1337/NinebotDebug/releases/tag/v2.9.0-build84) 和 [iOS 移植版](https://github.com/Jun28-CncU/NinebotDebug-iOS/commit/f7a2f735c352428c70b229bbc2cd7620e9144daf) 回退 NZMIX 第三方 DIS 固件。用「加速紫色爆闪解25」替换「待机粉色呼吸加速爆闪」，更新选择页和写入确认提示。NZMIX 原厂 V1.3.14 和 displayv4 保持不变。
+- 第三方文件 `NZMIX_DIS_ThirdParty_PurpleStrobe.bin` 为 102,408 字节，SHA-256 为 `6066979f355701cf663248c2269c828cb62013d2e1369154fe588c48b19c8747`。此包可能改变限速相关设置。请先核对车型、DIS 板及版本，遵守当地规定。未做实车验证。
+- 更新 App 不会自动写入车辆。TFT Wi-Fi 传输逻辑沿用 Build 103。
