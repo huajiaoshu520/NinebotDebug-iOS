@@ -26,11 +26,11 @@ enum FirmwareDiff {
             return [Comparison(title: "无法对比固件", baseName: "", variantName: "",
                                summary: "此方案暂无原厂包", runs: [], samples: [], failed: true)]
         }
-        guard !baseAsset.bundledAsOriginal else {
+        guard case .plainDIS = baseAsset.storage else {
             return [Comparison(title: "无法对比固件", baseName: baseAsset.fileName, variantName: "",
                                summary: "原厂包未通过封装校验，无法对比明文", runs: [], samples: [], failed: true)]
         }
-        guard let base = FirmwareCatalog.readBundled(baseAsset.plainFileName) else {
+        guard let base = FirmwareCatalog.readBundled(baseAsset.bundledFileName) else {
             return [Comparison(title: "无法读取基线", baseName: "", variantName: "",
                                summary: "内置固件缺失", runs: [], samples: [], failed: true)]
         }
@@ -47,7 +47,15 @@ enum FirmwareDiff {
 
         var results: [Comparison] = []
         for (title, asset) in variants {
-            guard let variant = FirmwareCatalog.readBundled(asset.plainFileName) else {
+            guard case .plainDIS = asset.storage else {
+                let message = asset.storage == .encryptedTFT
+                    ? "TFT 和 DIS 属于不同板卡，无法逐字节比较。"
+                    : "此固件仅供核对哈希。"
+                results.append(Comparison(title: title, baseName: baseAsset.fileName, variantName: asset.fileName,
+                                          summary: message, runs: [], samples: [], failed: false))
+                continue
+            }
+            guard let variant = FirmwareCatalog.readBundled(asset.bundledFileName) else {
                 results.append(Comparison(title: title, baseName: baseAsset.fileName, variantName: asset.fileName,
                                           summary: "文件缺失", runs: [], samples: [], failed: true))
                 continue

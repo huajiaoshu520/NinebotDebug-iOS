@@ -757,7 +757,8 @@ final class AppModel: ObservableObject {
         }
         if kind == .customDIS { return customDIS == nil ? "请先选择自定义 DIS 文件。" : nil }
         if kind == .customTFT { return customTFT == nil ? "请先选择自定义 TFT 文件。" : nil }
-        guard let asset = kind.bundledAsset(for: profile), !asset.bundledAsOriginal else {
+        guard let asset = kind.bundledAsset(for: profile), asset.storage != .verificationOnly,
+              kind.isTFT == (asset.storage == .encryptedTFT) else {
             return "当前方案没有该项可写入的固件。"
         }
         if let state = checks[asset.fileName], state != "OK" {

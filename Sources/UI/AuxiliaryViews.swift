@@ -65,7 +65,7 @@ struct FirmwareHashView: View {
                         Text("\(asset.size) B · \(asset.sha256)")
                             .font(.caption2.monospaced())
                             .foregroundStyle(.tertiary)
-                        Text(asset.bundledAsOriginal && model.checks[asset.fileName] == "OK"
+                        Text(asset.storage == .verificationOnly && model.checks[asset.fileName] == "OK"
                              ? "哈希已校验" : model.checks[asset.fileName] ?? "待校验")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(model.checks[asset.fileName] == "OK" ? .green : .orange)
@@ -75,7 +75,7 @@ struct FirmwareHashView: View {
             } header: {
                 Text("固件")
             } footer: {
-                Text("上面是上游 BIN 的 SHA-256。写入前重新加密已校验的明文并核对哈希。仅核对哈希的包可供查看。")
+                Text("内置 TFT 校验后直接发送原始加密 BIN。DIS 写入前会重新加密。两者均核对文件大小和 SHA-256。仅标为「哈希已校验」的固件只供查看。")
             }
         }
         .navigationTitle("固件哈希")

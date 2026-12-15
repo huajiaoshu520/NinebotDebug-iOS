@@ -408,7 +408,7 @@ struct RootView: View {
                         .foregroundStyle(check.color)
                     Text(label).font(.subheadline)
                     Spacer()
-                    Text(asset.bundledAsOriginal && check.label == "已校验" ? "哈希已校验" : check.label)
+                    Text(asset.storage == .verificationOnly && check.label == "已校验" ? "哈希已校验" : check.label)
                         .font(.caption)
                         .foregroundStyle(check.color)
                 }
@@ -429,7 +429,7 @@ struct RootView: View {
             }
 
             if model.authenticated {
-                if let stock = FirmwareCatalog.stock(for: model.profile), !stock.bundledAsOriginal {
+                if let stock = FirmwareCatalog.stock(for: model.profile), case .plainDIS = stock.storage {
                     firmwareButton(.disStock, "恢复原厂固件", stock.fileName, symbol: "arrow.down.doc")
                 }
 

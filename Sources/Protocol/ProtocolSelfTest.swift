@@ -12,11 +12,12 @@ enum ProtocolSelfTest {
         var lines: [String] = []
         var passed = true
 
-        // 1. TEA：把内置明文重新加密，必须与上游 .bin 的 SHA-256 完全一致
+        // 1. 用 DIS 样本验证 TEA。TFT 直接读取已加密的 BIN。
         let asset = FirmwareCatalog.disStock
-        if let plain = FirmwareCatalog.readBundled(asset.plainFileName) {
+        if case .plainDIS(let plainSha256) = asset.storage,
+           let plain = FirmwareCatalog.readBundled(asset.bundledFileName) {
             let encrypted = NinebotTEA().encrypt(plain)
-            let plainOK = sha256Hex(plain) == asset.plainSha256
+            let plainOK = sha256Hex(plain) == plainSha256
             let binOK = sha256Hex(encrypted) == asset.sha256 && encrypted.count == asset.size
             lines.append("TEA 重加密：\(plain.count) → \(encrypted.count) 字节，明文\(plainOK ? "OK" : "不符")，与原包\(binOK ? "一致" : "不一致")")
             passed = passed && plainOK && binOK

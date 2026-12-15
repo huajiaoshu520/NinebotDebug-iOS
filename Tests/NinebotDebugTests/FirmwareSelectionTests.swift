@@ -194,7 +194,7 @@ final class FirmwareSelectionTests: XCTestCase {
             for asset in mapped {
                 let reference = try XCTUnwrap(displayed.first { $0.fileName == asset.fileName })
                 XCTAssertEqual(reference.sha256, asset.sha256)
-                XCTAssertEqual(reference.plainSha256, asset.plainSha256)
+                XCTAssertEqual(reference.storage, asset.storage)
             }
         }
     }
