@@ -3,6 +3,23 @@ import XCTest
 @testable import NinebotDebug
 
 final class FirmwareSelectionTests: XCTestCase {
+    func testFirmwareSourceLabelsMatchUserFacingSelection() throws {
+        let stock = try XCTUnwrap(FirmwareCatalog.stock(for: .f90m))
+        XCTAssertFalse(stock.thirdParty)
+        XCTAssertTrue(stock.label.contains("原厂（用户提供）"))
+        let profiles: [FirmwareProfile] = [.mz3_30, .mmax2, .mzmix25, .fz3_110, .cz90, .nzmix, .f90m, .mzmax2025]
+        for profile in profiles {
+            let asset = try XCTUnwrap(FirmwareCatalog.speed(for: profile), profile.rawValue)
+            XCTAssertTrue(asset.thirdParty, profile.rawValue)
+            XCTAssertTrue(asset.label.contains("第三方用户上传"), profile.rawValue)
+            let prompt = WriteKind.disSpeed.describe(profile: profile, customDIS: nil, customTFT: nil)
+            XCTAssertEqual(prompt.title, asset.label)
+            XCTAssertTrue(prompt.message.contains("第三方用户上传"), profile.rawValue)
+        }
+        XCTAssertTrue(FirmwareCatalog.nzmixDisplay.label.contains("Zeus"))
+        XCTAssertTrue(FirmwareCatalog.mzmax2025Candidate.label.contains("未实车验证"))
+    }
+
     // 模拟身份回调，不扫描、不连接蓝牙设备。
     @MainActor
     private func vehicle(_ code: String, authenticated: Bool = true) -> AppModel {

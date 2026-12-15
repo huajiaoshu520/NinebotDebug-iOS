@@ -155,7 +155,7 @@ enum FirmwareCatalog {
         fileName: "FZ3_110_DIS_v14_1_11_speed.bin",
         sha256: "50e9ca9994b63bfc79838fe1b64b61970be5cf5f5dddf9264849f0616ccc720e",
         storage: .plainDIS(sha256: "f23a2657d01507dff7bdd0f3660e49ecb2534f785e85df8791a1c0cf54cbcab6"),
-        size: 412_776, label: "Fz3 110 DIS v14.1.11 显示解锁（第三方上传）", thirdParty: true
+        size: 412_776, label: "Fz3 110 DIS v14.1.11 显示解锁（第三方用户上传）", thirdParty: true
     )
 
     // MARK: FZ330（上游 2.8.0）
@@ -223,7 +223,7 @@ enum FirmwareCatalog {
         fileName: "MZ3_30_speed.bin",
         sha256: "120cae28f60ea52fcf0f595800867916f84127822aebfc741eb09438649a6d24",
         storage: .plainDIS(sha256: "6175875c531330c77e03b80310c748a0a9d931c76df88285eafd40d242cba039"),
-        size: 418_104, label: "MZ3 30 解速（第三方上传）", thirdParty: true
+        size: 418_104, label: "MZ3 30 解速（第三方用户上传）", thirdParty: true
     )
 
     static let mmax2Stock = FirmwareAsset(
@@ -237,7 +237,7 @@ enum FirmwareCatalog {
         fileName: "MMAX2_110P_speed.bin",
         sha256: "0e463517e5e06d547525681e459807b21bc81496dd5c38d7d322e5e330a82641",
         storage: .plainDIS(sha256: "84ee37bf133a4cafb62bc39e67e86d1d74e47c42fc4d21b9dc3e1e52c62f0cf4"),
-        size: 431_312, label: "Mmax2 110P 解速（第三方上传）", thirdParty: true
+        size: 431_312, label: "Mmax2 110P 解速（第三方用户上传）", thirdParty: true
     )
 
     static let mzmix25Stock = FirmwareAsset(
@@ -251,7 +251,7 @@ enum FirmwareCatalog {
         fileName: "MZMIX25_speed.bin",
         sha256: "c0023c8fbddc0ad9cc258203511becc8228633adf437f8a322c0b1369bc519bc",
         storage: .plainDIS(sha256: "8555903bba8b23ad061a00b61dc2ebc7bf8b3dfce612384301e90dc0df54ff57"),
-        size: 412_736, label: "MZ MIX 25 解速（第三方上传）", thirdParty: true
+        size: 412_736, label: "MZ MIX 25 解速（第三方用户上传）", thirdParty: true
     )
 
     // MARK: - 手选车型（Android 上游 2.8.2–2.8.4）
@@ -260,7 +260,7 @@ enum FirmwareCatalog {
         fileName: "MZMAX2025_DIS_candidate.bin",
         sha256: "1193810dc6e84fab9ebcdbff7bb91c771389c7f80ccad8a0d03e89953274480b",
         storage: .plainDIS(sha256: "bc0aba8c5ac95298f8a19a9a6e8260a5809fc19df367591b0bfee8c60cbbee89"),
-        size: 412_736, label: "MZMAX2025 DIS v3.1.5 候选显示固件（拾贰提供，未实车验证）", thirdParty: true
+        size: 412_736, label: "MZMAX2025 DIS v3.1.5 候选显示固件（第三方用户上传，拾贰提供，未实车验证）", thirdParty: true
     )
 
     static let nzmixStock = FirmwareAsset(
@@ -274,7 +274,7 @@ enum FirmwareCatalog {
         fileName: "NZMIX_DIS_v314_displayv4.bin",
         sha256: "d074a84e0ce663bb2f620964222ac7c4d69b177df6d53a136374b70f42503d67",
         storage: .plainDIS(sha256: "9fcc92dbf17f647a59ad0ef94f72695950831e8bee81d01b11025caf1effc063"),
-        size: 102_408, label: "NZMIX DIS V1.3.14 displayv4（Zeus 提供，未实车验证）", thirdParty: true
+        size: 102_408, label: "NZMIX DIS V1.3.14 显示解锁 displayv4（第三方用户上传，Zeus 提供，未实车验证）", thirdParty: true
     )
 
     static let nzmixPurpleStrobe = FirmwareAsset(
@@ -288,14 +288,14 @@ enum FirmwareCatalog {
         fileName: "F90M_DIS_v2_5_11_stock.bin",
         sha256: "f81b55eac73154d1d172dd04fd499adad5d2af99d95bb5639476117db5721e17",
         storage: .plainDIS(sha256: "197f56f701a15fd242031e18b0c829b640e6e97f484a795bcb25d4d8fe6cf667"),
-        size: 103_688, label: "F90M / 老款 FZMix DIS V2.5.11 原厂（用户提供）", thirdParty: true
+        size: 103_688, label: "F90M / 老款 FZMix DIS v2.5.11 原厂（用户提供）", thirdParty: false
     )
 
     static let f90mSpeed = FirmwareAsset(
         fileName: "F90M_DIS_v2_5_11_speed.bin",
         sha256: "a55c25797249abb41282b1095c1d096d46562d8d8e8e663c3e4d99c56ea9a12c",
         storage: .plainDIS(sha256: "984ff4793011bc3033bc46e4097adf4b61338697dd3dbf376ac476c1743e683c"),
-        size: 103_688, label: "F90M / 老款 FZMix DIS v2.5.11（第三方上传，未实车验证）", thirdParty: true
+        size: 103_688, label: "F90M / 老款 FZMix DIS v2.5.11 速度固件（第三方用户上传，未实车验证）", thirdParty: true
     )
 
     // MARK: F2z 110 MAX（上游 2.7.0 / 2.7.1 新增）
@@ -378,7 +378,7 @@ enum FirmwareCatalog {
         fileName: "CZ90_DIS_v1323_speed.bin",
         sha256: "657e0498c52c3b9372eb41b84afc8543b04ec82545c63aaaa23d6df0c9bae927",
         storage: .plainDIS(sha256: "6c63cccad601be4c2c7ea2e54a4a56245835993a14377b36582335bdaa58903e"),
-        size: 438_024, label: "Cz90 DIS v1323 显示解速（第三方上传）", thirdParty: true
+        size: 438_024, label: "Cz90 DIS v1323 显示解速（第三方用户上传）", thirdParty: true
     )
 
     static let mz3StockTft = FirmwareAsset(
