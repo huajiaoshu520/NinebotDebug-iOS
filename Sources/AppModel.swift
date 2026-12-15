@@ -683,7 +683,7 @@ final class AppModel: ObservableObject {
                 return false
             }
             return true
-        case .lightingFirmware, .lightingFirmwareV12, .lightingFirmwareV13, .mzMixPowerPanel:
+        case .lightingFirmware, .lightingFirmwareV12, .lightingFirmwareV13, .lightingFirmwareV14, .mzMixPowerPanel:
             return profile == .mzmix2024 && connectedModelCode == "0WDA"
         case .mz3SpeedToggleFirmware, .mz3TftEgg:
             return profile == .mz3_30
@@ -1407,6 +1407,7 @@ enum WriteKind {
     case lightingFirmware
     case lightingFirmwareV12
     case lightingFirmwareV13
+    case lightingFirmwareV14
     case mzMixPowerPanel
     case mz3SpeedToggleFirmware
     case mz3TftEgg
@@ -1433,6 +1434,7 @@ enum WriteKind {
         case .lightingFirmware: return "灯效固件 v7"
         case .lightingFirmwareV12: return "灯效固件 v12"
         case .lightingFirmwareV13: return "灯效固件 v13"
+        case .lightingFirmwareV14: return "灯效固件 v14"
         case .mzMixPowerPanel: return "TFT 功率面板 v17"
         case .mz3SpeedToggleFirmware: return "MZ3 可控速度显示 DIS"
         case .mz3TftEgg: return "MZ3 TFT 彩蛋版"
@@ -1504,6 +1506,10 @@ enum WriteKind {
             let asset = FirmwareCatalog.lightingFirmwareV13
             return Description(title: asset.label,
                                message: "\(asset.fileName)\n\n仅适用于 MZMIX2024（0WDA）的 DIS v601。修复单色功率触发时行车灯标记的颜色。iOS 实车刷写待验证。")
+        case .lightingFirmwareV14:
+            let asset = FirmwareCatalog.lightingFirmwareV14
+            return Description(title: asset.label,
+                               message: "\(asset.fileName)\n\n仅适用于 MZMIX2024（0WDA）的 DIS v601。上游新增仪表灯效设置，固件由老杨不喝汤提供。iOS 实车刷写待验证。")
         case .mzMixPowerPanel:
             let asset = FirmwareCatalog.mzMixPowerPanel
             return Description(title: asset.label,
@@ -1578,6 +1584,8 @@ enum WriteKind {
             return try FirmwareCatalog.load(FirmwareCatalog.lightingFirmwareV12)
         case .lightingFirmwareV13:
             return try FirmwareCatalog.load(FirmwareCatalog.lightingFirmwareV13)
+        case .lightingFirmwareV14:
+            return try FirmwareCatalog.load(FirmwareCatalog.lightingFirmwareV14)
         case .mzMixPowerPanel:
             return try FirmwareCatalog.load(FirmwareCatalog.mzMixPowerPanel)
         case .disRescue:

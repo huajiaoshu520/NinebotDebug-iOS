@@ -58,7 +58,7 @@ enum FirmwareProfile: String, CaseIterable, Identifiable {
         case .mmax110mk2:
             return "上游收录的用户提供原厂 DIS 包，仅用于序列号以 2VDA 开头的 MMAX110 Mk2。实车写入待验证。"
         case .nzmix:
-            return "V1.3.14 原厂包由上游用户提供，显示固件由 Zeus 提供。可浏览和校验。内置写入需先核对该车型的序列号前缀，实车写入待验证。"
+            return "V1.3.14 原厂包、Zeus 显示固件及无糖红茶提供的灯效包均可浏览和校验。内置写入需先核对该车型的序列号前缀，实车写入待验证。"
         case .f90m:
             return "V2.5.11 原厂包和第三方速度固件可浏览和校验。内置写入需先核对该车型的序列号前缀，实车写入待验证。"
         default:
@@ -187,6 +187,13 @@ enum FirmwareCatalog {
         size: 392_968, label: "灯效固件 v13（DIS v601）", thirdParty: false
     )
 
+    static let lightingFirmwareV14 = FirmwareAsset(
+        fileName: "DIS_v601_v4_Lighting_BLE_v14_Settings_blueEncrypt.bin",
+        sha256: "17aa57aea3f6c1460d5287d249ea969ec3fc9bc8e2cbdb861e5659959077669a",
+        plainSha256: "d62ea68701a012125b6f03f5edaeef170e57e79bd8ccb4d0f8e75f983c165432",
+        size: 392_968, label: "灯效固件 v14（DIS v601，老杨不喝汤提供）", thirdParty: true
+    )
+
     static let mzMixPowerPanel = FirmwareAsset(
         fileName: "TFT_Z019CYX25E8C8297_v341_power_panel_v17_blueEncrypt.bin",
         sha256: "5d0d1864988425474c3e712601915f7e7b07e0c43cdfce8267c58a31862a8310",
@@ -259,6 +266,13 @@ enum FirmwareCatalog {
         sha256: "d074a84e0ce663bb2f620964222ac7c4d69b177df6d53a136374b70f42503d67",
         plainSha256: "9fcc92dbf17f647a59ad0ef94f72695950831e8bee81d01b11025caf1effc063",
         size: 102_408, label: "NZMIX DIS V1.3.14 displayv4（Zeus 提供，未实车验证）", thirdParty: true
+    )
+
+    static let nzmixStandbyPink = FirmwareAsset(
+        fileName: "NZMIX_DIS_StandbyPinkBreathingBoost.bin",
+        sha256: "7287da3945068174fffd3726e9ca8cf05af7c2dac1401d26117a123197cb0206",
+        plainSha256: "a7c25002e0d11a50dd13ae996eac63e354a6c71dd0be8eea9857dc48bdc9c752",
+        size: 102_408, label: "NZMIX 待机粉色呼吸加速爆闪（无糖红茶提供）", thirdParty: true
     )
 
     static let f90mStock = FirmwareAsset(
@@ -466,11 +480,13 @@ enum FirmwareCatalog {
         ].compactMap { $0 }
         switch profile {
         case .mzmix2024:
-            assets += [lightingFirmwareV13, lightingFirmwareV12, lightingFirmware, mzMixPowerPanel]
+            assets += [lightingFirmwareV14, lightingFirmwareV13, lightingFirmwareV12, lightingFirmware, mzMixPowerPanel]
         case .mz3_30:
             assets += [mz3SpeedToggle, mz3TftEgg]
         case .mmax2:
             assets += [mmax2TftReference, mmax2TftCardToggle]
+        case .nzmix:
+            assets.append(nzmixStandbyPink)
         default:
             break
         }
@@ -556,7 +572,7 @@ enum FirmwareCatalog {
 
     private static let knownDISAssets = [
         mzmix25Stock.labeled("DIS 原厂 v3.1.5（MZ MIX 25 与 MZMAX2025 共用载荷）"),
-        lightingFirmware, lightingFirmwareV12, lightingFirmwareV13, mz3SpeedToggle,
+        lightingFirmware, lightingFirmwareV12, lightingFirmwareV13, lightingFirmwareV14, mz3SpeedToggle, nzmixStandbyPink,
     ] + FirmwareProfile.allCases.flatMap { profile in
         [stock(for: profile), speed(for: profile), voltage(for: profile, stock: true),
          voltage(for: profile, stock: false), rescue(for: profile)].compactMap { $0 }

@@ -224,3 +224,8 @@ F2z 110 Max DIS v2401 的原厂和显示解锁包已加入校验和差异查看�
 
 - 同步 Android v2.8.10 收录的两份用户提供的原厂恢复固件。NZMIX DIS 改用 V1.3.14，F90M／老款 FZMix 新增 DIS V2.5.11。两份文件的 SHA-256 和封装均通过校验。[上游发布说明](https://github.com/EVWD1337/NinebotDebug/releases/tag/v2.8.10)
 - 两款车的固件可在认证前浏览和校验。内置写入需等待核对各自的车辆序列号前缀，实车写入待验证。
+
+## iOS 2.9.0（Build 98）同步内容
+
+- MZMIX2024（`0WDA`）新增 DIS v601 灯效固件 v14，由老杨不喝汤提供。上游新增仪表灯效设置，写入继续核对认证后的车型并要求二次确认。
+- NZMIX 固件清单新增无糖红茶提供的「待机粉色呼吸加速爆闪」，可浏览和校验。两份原始 BIN 均已按上游公布的 SHA-256 校验，实车写入待验证。[Android v2.9.0](https://github.com/EVWD1337/NinebotDebug/releases/tag/v2.9.0)
