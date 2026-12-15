@@ -62,6 +62,7 @@ enum VehicleModelCatalog {
         find(serial)?.displayName
     }
 
+    /// 用于自动选择和提示。没有登记前缀的方案仍可手选。
     static func firmwareProfiles(for serial: String?) -> [FirmwareProfile] {
         switch normalize(serial).prefix(4) {
         case "0WDA": return [.mzmix2024, .untested]
@@ -76,6 +77,22 @@ enum VehicleModelCatalog {
         case "0KDK": return [.f2z110max]
         default: return []
         }
+    }
+
+    static func firmwareWarning(for serial: String?, profile: FirmwareProfile) -> String? {
+        let code = normalize(serial).prefix(4)
+        let profiles = firmwareProfiles(for: serial)
+        let vehicle = scanLabel(serial) ?? (code.count == 4 ? "前缀 \(code) 的车辆" : "当前车辆")
+        if profiles.isEmpty {
+            return "\(vehicle) 没有自动匹配的方案。请核对所选【\(profile.rawValue)】的板型和固件版本。"
+        }
+        if !profiles.contains(profile) {
+            return "识别到 \(vehicle)，与所选【\(profile.rawValue)】不符。请核对板型和固件版本。"
+        }
+        if code == "2PDA" {
+            return "2PDA 对应多个车型。请核对实车为【\(profile.rawValue)】。"
+        }
+        return nil
     }
 
     static func scanLabel(_ serial: String?) -> String? {

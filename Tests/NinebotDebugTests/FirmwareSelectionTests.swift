@@ -1,0 +1,212 @@
+import Combine
+import XCTest
+@testable import NinebotDebug
+
+final class FirmwareSelectionTests: XCTestCase {
+    // 模拟身份回调，不扫描、不连接蓝牙设备。
+    @MainActor
+    private func vehicle(_ code: String, authenticated: Bool = true) -> AppModel {
+        let saved = UserDefaults.standard.string(forKey: "ninebot.profile")
+        addTeardownBlock { UserDefaults.standard.set(saved, forKey: "ninebot.profile") }
+        let model = AppModel()
+        let id = UUID()
+        let serial = code + "0000000000"
+        model.client.onRestoredConnection?(id, serial)
+        model.client.onIdentity?(id, VehicleIdentity(savedKey: false, authParameter: [],
+                                                     serialBytes: Data(serial.utf8), serial: serial))
+        if authenticated { model.client.onAuthenticated?() }
+        model.selfTestOK = true
+        return model
+    }
+
+    @MainActor
+    func testBrowsingAndAuthenticationAreIndependent() async {
+        let model = vehicle("ZZZZ", authenticated: false)
+        model.selectFirmwareProfile(.f90m)
+        XCTAssertEqual(model.profile, .f90m)
+        model.requestWrite(.disStock)
+        XCTAssertNil(model.confirm)
+        model.client.onAuthenticated?()
+        model.selfTestOK = false
+        XCTAssertNotNil(model.writeRestriction(.disStock))
+        model.selfTestOK = true
+        for profile in FirmwareProfile.allCases {
+            model.selectFirmwareProfile(profile)
+            XCTAssertEqual(model.profile, profile)
+            XCTAssertNil(model.writeRestriction(.disStock), profile.rawValue)
+            XCTAssertEqual(model.writeRestriction(.disSpeed) == nil, FirmwareCatalog.speed(for: profile) != nil)
+            XCTAssertEqual(model.writeRestriction(.tftStock) == nil, profile.hasTFT)
+        }
+    }
+
+    @MainActor
+    func testUnknownSerialCanConfirmF90mWithoutClaimingCompatibility() async throws {
+        let model = vehicle("ZZZZ")
+        model.selectFirmwareProfile(.f90m)
+        for kind: WriteKind in [.disStock, .disSpeed] {
+            model.requestWrite(kind)
+            let first = try XCTUnwrap(model.confirm)
+            XCTAssertTrue(first.message.contains("ZZZZ"))
+            XCTAssertTrue(first.message.contains("F90M"))
+            XCTAssertTrue(first.message.contains("尚未验证 FZ110"))
+            XCTAssertFalse(model.busy)
+            model.confirm = nil
+        }
+    }
+
+    @MainActor
+    func testKnownVehicleMayOverrideButChangingAfterConfirmationCancelsWrite() async throws {
+        let model = vehicle("1RDA")
+        XCTAssertEqual(model.profile, .mmax2)
+        XCTAssertNil(model.firmwareProfileWarning)
+        model.selectFirmwareProfile(.f90m)
+        model.requestWrite(.disStock)
+        let first = try XCTUnwrap(model.confirm)
+        XCTAssertTrue(first.message.contains("不符"))
+        let second = expectation(description: "二次确认")
+        let subscription = model.$confirm.compactMap { $0 }.filter { $0.title == "二次确认" }
+            .sink { _ in second.fulfill() }
+        first.onConfirm()
+        await fulfillment(of: [second], timeout: 3)
+        subscription.cancel()
+        let last = try XCTUnwrap(model.confirm)
+        XCTAssertTrue(last.message.contains("1RDA"))
+        XCTAssertTrue(last.message.contains("F90M"))
+        model.selectFirmwareProfile(.nzmix)
+        last.onConfirm()
+        XCTAssertEqual(model.alert?.title, "车辆或固件方案已改变")
+        XCTAssertFalse(model.busy)
+    }
+
+    @MainActor
+    func testNewRequestReplacesPendingDialogEvenWhenTheVehicleIsUnchanged() async throws {
+        let model = vehicle("ZZZZ")
+        model.selectFirmwareProfile(.f90m)
+        model.requestWrite(.disStock)
+        try XCTUnwrap(model.confirm).onConfirm()
+        model.requestWrite(.disSpeed)
+        let newRequest = try XCTUnwrap(model.confirm)
+        XCTAssertTrue(newRequest.message.contains(FirmwareCatalog.f90mSpeed.fileName))
+        try await Task.sleep(nanoseconds: 550_000_000)
+        XCTAssertEqual(model.confirm?.id, newRequest.id)
+        XCTAssertFalse(model.busy)
+    }
+
+    @MainActor
+    func testSelectingAnotherProfileDoesNotEnableDedicatedVehicleCommands() async {
+        let model = vehicle("1RDA")
+        model.selectFirmwareProfile(.mzmix2024)
+        XCTAssertFalse(model.canUseMzMixControls)
+        model.resetThrottle()
+        model.resetLighting()
+        model.clearPowerPeak()
+        model.togglePowerPolling(.peak)
+        XCTAssertNil(model.powerPolling)
+        XCTAssertTrue(model.isOperationIdle)
+        XCTAssertNil(model.writeRestriction(.disStock))
+        let matching = vehicle("0WDA")
+        XCTAssertTrue(matching.canUseMzMixControls)
+        XCTAssertNil(matching.writeRestriction(.lightingFirmwareV14))
+    }
+
+    @MainActor
+    func testFailedFileCheckBlocksOnlyTheAffectedPackage() async {
+        let model = vehicle("ZZZZ")
+        model.selectFirmwareProfile(.f90m)
+        for result in ["校验中…", "明文固件 SHA-256 校验失败"] {
+            model.checks[FirmwareCatalog.f90mStock.fileName] = result
+            model.requestWrite(.disStock)
+            XCTAssertNil(model.confirm)
+            XCTAssertNotNil(model.writeRestriction(.disStock))
+            XCTAssertNil(model.writeRestriction(.disSpeed))
+        }
+        model.checks[FirmwareCatalog.f90mStock.fileName] = "OK"
+        XCTAssertNil(model.writeRestriction(.disStock))
+    }
+
+    func testEveryDisplayedPackageHasTheSameFileAndHashInTheWriteCatalog() throws {
+        for profile in FirmwareProfile.allCases {
+            let displayed = FirmwareCatalog.assets(for: profile)
+            let mapped = WriteKind.allCases.compactMap { $0.bundledAsset(for: profile) }
+            XCTAssertEqual(displayed.map(\.fileName).sorted(), mapped.map(\.fileName).sorted(), profile.rawValue)
+            for asset in mapped {
+                let reference = try XCTUnwrap(displayed.first { $0.fileName == asset.fileName })
+                XCTAssertEqual(reference.sha256, asset.sha256)
+                XCTAssertEqual(reference.plainSha256, asset.plainSha256)
+            }
+        }
+    }
+
+    @MainActor
+    func testBusyStatesKeepSelectionAndBlockRequests() async {
+        let model = vehicle("2PDD")
+        XCTAssertEqual(model.profile, .mzmix25)
+        for flag in [\AppModel.busy, \AppModel.extraBusy, \AppModel.throttleBusy] {
+            model[keyPath: flag] = true
+            model.selectFirmwareProfile(.nzmix)
+            XCTAssertEqual(model.profile, .mzmix25)
+            model.requestWrite(.disStock)
+            XCTAssertNil(model.confirm)
+            model[keyPath: flag] = false
+        }
+    }
+
+    @MainActor
+    func testSharedPrefixDoesNotForceOneModel() async {
+        let model = vehicle("2PDA")
+        for target: FirmwareProfile in [.mzmax2025, .mmax2] {
+            model.selectFirmwareProfile(target)
+            XCTAssertTrue(model.firmwareProfileWarning?.contains("多个车型") == true)
+            XCTAssertNil(model.writeRestriction(.disStock))
+        }
+        XCTAssertNotNil(model.writeRestriction(.mmax2TftCardToggle))
+    }
+
+    @MainActor
+    func testDedicatedPackagesKeepTheirTargetChecks() async {
+        let model = vehicle("1RDA")
+        XCTAssertNil(model.writeRestriction(.mmax2TftReference))
+        XCTAssertNil(model.writeRestriction(.mmax2TftCardToggle))
+        model.selectFirmwareProfile(.mzmix2024)
+        XCTAssertNotNil(model.writeRestriction(.lightingFirmwareV14))
+        XCTAssertNotNil(model.writeRestriction(.mzMixPowerPanel))
+        model.selectFirmwareProfile(.mz3_30)
+        XCTAssertNotNil(model.writeRestriction(.mz3TftEgg))
+        XCTAssertNotNil(model.writeRestriction(.mz3SpeedToggleFirmware))
+        model.selectFirmwareProfile(.f2z110)
+        XCTAssertNotNil(model.writeRestriction(.disRescue))
+        model.selectFirmwareProfile(.mmax2)
+        model.authenticated = false
+        XCTAssertNotNil(model.writeRestriction(.mmax2TftReference))
+    }
+
+    @MainActor
+    func testF2zMaxNeverGetsTheStandardProfilePackages() async {
+        let model = vehicle("0KDK")
+        XCTAssertEqual(model.profile, .f2z110max)
+        XCTAssertNil(model.writeRestriction(.disStock))
+        model.selectFirmwareProfile(.f2z110)
+        XCTAssertEqual(model.profile, .f2z110)
+        for kind: WriteKind in [.disStock, .disSpeed, .tftStock] {
+            XCTAssertNotNil(model.writeRestriction(kind))
+        }
+        model.customTFT = CustomFirmware(name: "test", data: Data([1]), sha256: "", knownLabel: nil)
+        XCTAssertNil(model.writeRestriction(.customTFT))
+    }
+
+    @MainActor
+    func testNzMixLightingUsesTheBundledDISAssetOnlyForNzMix() async throws {
+        let model = vehicle("ZZZZ")
+        let kind = WriteKind.nzmixStandbyPink
+        XCTAssertFalse(kind.isTFT)
+        model.selectFirmwareProfile(.nzmix)
+        XCTAssertNil(model.writeRestriction(kind))
+        let data = try kind.loadData(profile: .nzmix, customDIS: nil, customTFT: nil)
+        XCTAssertEqual(sha256Hex(data), FirmwareCatalog.nzmixStandbyPink.sha256)
+        model.requestWrite(kind)
+        XCTAssertTrue(model.confirm?.message.contains(FirmwareCatalog.nzmixStandbyPink.fileName) == true)
+        model.selectFirmwareProfile(.f90m)
+        XCTAssertNotNil(model.writeRestriction(kind))
+        XCTAssertThrowsError(try kind.loadData(profile: .f90m, customDIS: nil, customTFT: nil))
+    }
+}

@@ -56,11 +56,11 @@ enum FirmwareProfile: String, CaseIterable, Identifiable {
         case .mzmax2025:
             return "需手动确认实车为 MZMAX2025。序列号前缀 2PDA 也用于 MMAX2 110P。原厂 DIS v3.1.5 与 TFT v607 为上游核对的共用载荷。候选 DIS 只调整了部分阈值，实车表现待验证。"
         case .mmax110mk2:
-            return "上游收录的用户提供原厂 DIS 包，仅用于序列号以 2VDA 开头的 MMAX110 Mk2。实车写入待验证。"
+            return "用户提供的原厂 DIS 包。请核对实车为 MMAX110 Mk2（2VDA），实车写入待验证。"
         case .nzmix:
-            return "V1.3.14 原厂包、Zeus 显示固件及无糖红茶提供的灯效包均可浏览和校验。内置写入需先核对该车型的序列号前缀，实车写入待验证。"
+            return "NZMIX 原厂包、Zeus 显示固件和无糖红茶的灯效包均由用户提供。请核对 DIS 型号与版本，实车兼容性待验证。"
         case .f90m:
-            return "V2.5.11 原厂包和第三方速度固件可浏览和校验。内置写入需先核对该车型的序列号前缀，实车写入待验证。"
+            return "原厂包和第三方速度固件均为 DIS v2.5.11。请核对仪表板型号，尚未验证 FZ110 的兼容性。"
         default:
             return nil
         }

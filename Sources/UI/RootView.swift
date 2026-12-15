@@ -42,7 +42,9 @@ struct RootView: View {
                 lightSection
                 if model.profile == .mzmix2024 {
                     throttleLightSection
+                        .disabled(!model.canUseMzMixControls)
                     extraSection
+                        .disabled(!model.canUseMzMixControls)
                 }
                 if model.busy || !model.stage.isEmpty {
                     progressSection
@@ -367,7 +369,6 @@ struct RootView: View {
                             Text(profile.rawValue)
                         }
                     }
-                    .disabled(!model.canSelectFirmwareProfile(profile))
                 }
             } label: {
                 HStack {
@@ -386,7 +387,13 @@ struct RootView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("固件型号")
             .accessibilityValue(model.profile.rawValue)
-            .disabled(model.busy || model.extraBusy || model.throttleBusy)
+            .disabled(!model.isOperationIdle || readingFirmware != nil)
+
+            if let warning = model.firmwareProfileWarning {
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            }
 
             ForEach(firmwareRows, id: \.fileName) { asset in
                 let check = checkPresentation(asset)
@@ -420,82 +427,42 @@ struct RootView: View {
 
             if model.authenticated {
                 if let stock = FirmwareCatalog.stock(for: model.profile), !stock.bundledAsOriginal {
-                    Button {
-                        model.requestWrite(.disStock)
-                    } label: {
-                        writeLabel("恢复原厂固件", stock.fileName, symbol: "arrow.down.doc")
-                    }
-                    .disabled(!canWriteBuiltIn)
+                    firmwareButton(.disStock, "恢复原厂固件", stock.fileName, symbol: "arrow.down.doc")
                 }
 
                 if let speed = FirmwareCatalog.speed(for: model.profile) {
-                    Button {
-                        model.requestWrite(.disSpeed)
-                    } label: {
-                        writeLabel(model.profile.disWriteTitle,
+                    firmwareButton(.disSpeed, model.profile.disWriteTitle,
                                    speed.thirdParty ? "第三方上传固件" : "只改显示限速",
                                    symbol: "speedometer")
-                    }
-                    .disabled(!canWriteBuiltIn)
+                }
+
+                if model.profile == .nzmix {
+                    firmwareButton(.nzmixStandbyPink, "写入待机粉色呼吸加速爆闪",
+                                   "NZMIX DIS · 无糖红茶提供", symbol: "lightbulb.led")
                 }
 
                 if model.profile == .mzmix2024 {
-                    Button {
-                        model.requestWrite(.lightingFirmwareV14)
-                    } label: {
-                        writeLabel("写入灯效固件 v14", "DIS v601 · 新增灯效设置", symbol: "lightbulb.led")
-                    }
-                    .disabled(!canWriteBuiltIn)
+                    firmwareButton(.lightingFirmwareV14, "写入灯效固件 v14", "DIS v601 · 新增灯效设置", symbol: "lightbulb.led")
 
-                    Button {
-                        model.requestWrite(.lightingFirmwareV13)
-                    } label: {
-                        writeLabel("写入灯效固件 v13", "DIS v601 · 单色功率触发颜色修复", symbol: "lightbulb.led")
-                    }
-                    .disabled(!canWriteBuiltIn)
+                    firmwareButton(.lightingFirmwareV13, "写入灯效固件 v13", "DIS v601 · 单色功率触发颜色修复", symbol: "lightbulb.led")
 
-                    Button {
-                        model.requestWrite(.lightingFirmwareV12)
-                    } label: {
-                        writeLabel("写入灯效固件 v12", "DIS v601 · 旧版灯效", symbol: "lightbulb.led")
-                    }
-                    .disabled(!canWriteBuiltIn)
+                    firmwareButton(.lightingFirmwareV12, "写入灯效固件 v12", "DIS v601 · 旧版灯效", symbol: "lightbulb.led")
 
-                    Button {
-                        model.requestWrite(.lightingFirmware)
-                    } label: {
-                        writeLabel("写入灯效固件 v7", "DIS v601 专用，刷完才有灯光设置", symbol: "lightbulb.led")
-                    }
-                    .disabled(!canWriteBuiltIn)
+                    firmwareButton(.lightingFirmware, "写入灯效固件 v7", "DIS v601 专用，刷完才有灯光设置", symbol: "lightbulb.led")
                 }
 
                 if model.profile.hasRescue {
-                    Button {
-                        model.requestWrite(.disRescue)
-                    } label: {
-                        writeLabel("F2Z 救砖固件", "MZ2024 兼容层，仅限被引导层拒绝时", symbol: "bandage")
-                    }
-                    .disabled(!canWriteBuiltIn)
+                    firmwareButton(.disRescue, "F2Z 救砖固件", "MZ2024 兼容层，仅限被引导层拒绝时", symbol: "bandage")
                 }
 
                 if model.profile.hasVoltageOptions {
-                    Button {
-                        model.requestWrite(.disVoltageStock)
-                    } label: {
-                        writeLabel("原厂 + 时间电压",
+                    firmwareButton(.disVoltageStock, "原厂 + 时间电压",
                                    FirmwareCatalog.voltage(for: model.profile, stock: true)?.fileName,
                                    symbol: "clock")
-                    }
-                    .disabled(!canWriteBuiltIn)
 
-                    Button {
-                        model.requestWrite(.disVoltageUnlock)
-                    } label: {
-                        writeLabel("显示解锁 + 时间电压",
+                    firmwareButton(.disVoltageUnlock, "显示解锁 + 时间电压",
                                    FirmwareCatalog.voltage(for: model.profile, stock: false)?.fileName,
                                    symbol: "clock.badge.checkmark")
-                    }
-                    .disabled(!canWriteBuiltIn)
                 }
 
                 if model.customDIS != nil {
@@ -504,7 +471,7 @@ struct RootView: View {
                     } label: {
                         Label("写入自定义 DIS", systemImage: "exclamationmark.triangle")
                     }
-                    .disabled(!canWrite)
+                    .disabled(!canWrite(.customDIS))
                 }
             } else {
                 HStack(spacing: 10) {
@@ -538,15 +505,9 @@ struct RootView: View {
             stepHeader(3, "写入 · DIS 0x01", done: false, current: model.authenticated)
         } footer: {
             if model.authenticated {
-                if !model.canWriteBuiltInFirmware {
-                    Text(model.matchingFirmwareProfiles.isEmpty
-                         ? "当前车辆没有已匹配的内置固件。仍可导入自定义文件。"
-                         : "当前方案与已认证车辆不匹配。请选择匹配方案。")
-                } else {
-                    Text(model.selfTestOK == true
-                         ? "写入前请确认两次，过程中保持 App 在前台。"
-                         : "协议自检未通过，写入不可用（在「关于」里运行）。")
-                }
+                Text(model.selfTestOK == true
+                     ? "可手动选择固件型号。文件校验通过不代表车型兼容。写入前需确认两次，车辆电量须高于 \(FirmwareWriteBattery.cutoff)%。"
+                     : "协议自检未通过，写入不可用（在「关于」里运行）。")
             } else {
                 Text("可以先选择固件型号或本地文件，认证后才能写入。")
             }
@@ -596,16 +557,22 @@ struct RootView: View {
         .disabled(model.busy || readingFirmware != nil)
     }
 
-    private var canWrite: Bool {
-        canUseVehicleControls && readingFirmware == nil && model.selfTestOK == true
+    private func canWrite(_ kind: WriteKind) -> Bool {
+        readingFirmware == nil && model.isOperationIdle && model.writeRestriction(kind) == nil
     }
 
-    private var canWriteBuiltIn: Bool {
-        canWrite && model.canWriteBuiltInFirmware
+    private func firmwareButton(_ kind: WriteKind, _ title: String, _ subtitle: String?, symbol: String) -> some View {
+        let reason = model.authenticated && model.selfTestOK == true ? model.writeRestriction(kind) : nil
+        return Button {
+            model.requestWrite(kind)
+        } label: {
+            writeLabel(title, reason ?? subtitle, symbol: symbol)
+        }
+        .disabled(!canWrite(kind))
     }
 
     private var canUseVehicleControls: Bool {
-        model.connected && model.authenticated && !model.busy && !model.extraBusy && !model.throttleBusy
+        model.connected && model.authenticated && model.isOperationIdle
     }
 
     // MARK: - TFT
@@ -637,39 +604,19 @@ struct RootView: View {
             }
 
             if model.profile.hasTFT {
-                Button {
-                    model.requestWrite(.tftStock)
-                } label: {
-                    writeLabel(model.profile == .f2z110 ? "写入临时 TFT 固件" : "恢复 TFT 原厂",
+                firmwareButton(.tftStock, model.profile == .f2z110 ? "写入临时 TFT 固件" : "恢复 TFT 原厂",
                                tftFirmwareSubtitle,
                                symbol: "rectangle.on.rectangle")
-                }
-                .disabled(!canWriteBuiltIn)
             }
 
             if model.profile == .mmax2 {
-                Button {
-                    model.requestWrite(.mmax2TftReference)
-                } label: {
-                    writeLabel(FirmwareCatalog.mmax2TftReference.label, nil, symbol: "rectangle.on.rectangle")
-                }
-                .disabled(!canWrite || !model.canWriteMmax2TftReferences)
+                firmwareButton(.mmax2TftReference, FirmwareCatalog.mmax2TftReference.label, nil, symbol: "rectangle.on.rectangle")
 
-                Button {
-                    model.requestWrite(.mmax2TftCardToggle)
-                } label: {
-                    writeLabel(FirmwareCatalog.mmax2TftCardToggle.label, nil, symbol: "pip")
-                }
-                .disabled(!canWrite || !model.canWriteMmax2TftReferences)
+                firmwareButton(.mmax2TftCardToggle, FirmwareCatalog.mmax2TftCardToggle.label, nil, symbol: "pip")
             }
 
             if model.profile == .mzmix2024 {
-                Button {
-                    model.requestWrite(.mzMixPowerPanel)
-                } label: {
-                    writeLabel("写入 TFT 功率面板 v17", "原厂 TFT v341 · 电压、电流和功率", symbol: "gauge.with.dots.needle.33percent")
-                }
-                .disabled(!canWriteBuiltIn)
+                firmwareButton(.mzMixPowerPanel, "写入 TFT 功率面板 v17", "原厂 TFT v341 · 电压、电流和功率", symbol: "gauge.with.dots.needle.33percent")
             }
 
             firmwareImportButton(for: .tft)
@@ -680,7 +627,7 @@ struct RootView: View {
                 } label: {
                     Label("写入自定义 TFT", systemImage: "exclamationmark.octagon")
                 }
-                .disabled(!canWrite)
+                .disabled(!canWrite(.customTFT))
             }
         } header: {
             Text("TFT · 板 0x23")
@@ -834,9 +781,9 @@ struct RootView: View {
         } header: {
             Text("灯光 · 油门爆闪")
         } footer: {
-            Text(model.authenticated
+            Text(model.canUseMzMixControls
                  ? "需要先刷 MZMIX2024 灯效固件。松开点与全油门点必须不同才能启用。写入后请断电重启仪表。"
-                 : "连接并认证后才能读取或写入油门设置。")
+                 : "请连接并认证 MZMIX2024（0WDA）后再操作油门灯效。")
         }
     }
 
@@ -858,7 +805,7 @@ struct RootView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            if model.canUseDisplayCap {
+            if model.canUseMzMixControls {
                 DisclosureGroup("25 km/h 表显修复") {
                     HStack(spacing: 18) {
                         Button("读取") { model.readDisplayCap() }
@@ -912,9 +859,9 @@ struct RootView: View {
         } header: {
             Text("灯效与诊断")
         } footer: {
-            Text(model.authenticated
+            Text(model.canUseMzMixControls
                  ? "这些命令需要 DIS v601 灯效固件，未刷时车端不会应答。"
-                 : "连接并认证后才能读取诊断数据或操作灯效。")
+                 : "请连接并认证 MZMIX2024（0WDA）后再读取诊断数据或操作灯效。")
         }
     }
 
@@ -1044,16 +991,10 @@ struct RootView: View {
             }
             .disabled(model.busy || model.extraBusy || model.mz3SpeedDisplay == nil)
 
-            Button { model.requestWrite(.mz3SpeedToggleFirmware) } label: {
-                writeLabel("写入可控速度显示 DIS", FirmwareCatalog.mz3SpeedToggle.fileName,
+            firmwareButton(.mz3SpeedToggleFirmware, "写入可控速度显示 DIS", FirmwareCatalog.mz3SpeedToggle.fileName,
                            symbol: "arrow.down.doc")
-            }
-            .disabled(!canWriteBuiltIn)
 
-            Button { model.requestWrite(.mz3TftEgg) } label: {
-                writeLabel("写入 TFT 彩蛋版 v607", FirmwareCatalog.mz3TftEgg.fileName, symbol: "sparkles")
-            }
-            .disabled(!canWriteBuiltIn)
+            firmwareButton(.mz3TftEgg, "写入 TFT 彩蛋版 v607", FirmwareCatalog.mz3TftEgg.fileName, symbol: "sparkles")
         } header: {
             Text("MZ3 速度显示")
         } footer: {

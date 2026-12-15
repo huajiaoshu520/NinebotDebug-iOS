@@ -172,6 +172,7 @@ final class AppModel: ObservableObject {
     private let keyStore = PairingKeyStore()
     private var connectedDeviceID: UUID?
     private var connectionGeneration = UUID()
+    private var writeRequestID = UUID()
     private var powerPollingTask: Task<Void, Never>?
 
     private let disclaimerKey = "ninebot.disclaimer.accepted.v1"
@@ -544,18 +545,8 @@ final class AppModel: ObservableObject {
     }
 
     func requestWrite(_ kind: WriteKind, transport: TftWriteTransport? = nil, manualHotspot: ManualTftHotspot? = nil) {
-        guard selfTestOK == true else {
-            alert = AlertState(
-                title: "请先运行协议自检",
-                message: "在「关于」卡片里点「协议自检」，TEA / 初帧 / 会话帧三项全部通过后才允许写入固件。\n\n没有通过就写入，等于拿仪表赌密码学移植是否正确。"
-            )
-            return
-        }
-        guard authenticated else {
-            alert = AlertState(title: "尚未认证", message: "请先完成 Encryption2 认证，再执行固件写入。")
-            return
-        }
-        guard !busy, !extraBusy, !throttleBusy, validateSpecialFirmwareTarget(kind) else { return }
+        guard validateWrite(kind) else { return }
+        writeRequestID = UUID()
         let selection = writeSelection(for: kind)
         let tftTransport = kind.isTFT ? (transport ?? tftWriteTransport) : nil
         let request = kind.describe(profile: selection.profile,
@@ -572,27 +563,30 @@ final class AppModel: ObservableObject {
                 ? (tftTransport.map { "\n\n\($0.instructions)" } ?? "")
                 : "\n\n将核对已手动加入的仪表热点，再通过 Wi-Fi 写入。"
         }
+        let isCustom = kind == .customDIS || kind == .customTFT
+        let warning = isCustom ? nil : firmwareProfileWarning
         let targetInstructions: String
-        if kind == .customDIS || kind == .customTFT {
+        if isCustom {
             let target = VehicleModelCatalog.displayName(selection.serial) ?? "前缀 \(connectedModelCode ?? "未知") 的车辆"
             targetInstructions = "请核对所选文件适用于【\(target)】的目标板。"
-        } else if connectedModelCode == "2PDA" {
-            targetInstructions = "2PDA 对应多个车型。请核对实车型号为【\(selection.profile.rawValue)】。"
         } else {
-            targetInstructions = "请核对目标车型为【\(selection.profile.rawValue)】。"
+            targetInstructions = warning ?? "请核对目标车型为【\(selection.profile.rawValue)】。"
         }
         confirm = ConfirmState(
             title: "确认写入：\(request.title)",
-            message: request.message + transportInstructions,
+            message: (warning.map { $0 + "\n\n" } ?? "") + request.message + transportInstructions,
             confirmLabel: "继续",
             destructive: true,
             onConfirm: { [weak self] in
-                guard let self else { return }
+                guard let self, self.writeSelection(for: kind) == selection else { return }
                 self.confirm = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                    // 首次弹窗消失期间可能已换车、切换方案或发起了另一份固件的确认。
+                    guard let self, self.confirm == nil, self.writeSelection(for: kind) == selection,
+                          self.validateWrite(kind) else { return }
                     self.confirm = ConfirmState(
                         title: "二次确认",
-                        message: "\(targetInstructions) 写入时保持车辆供电。写错板型或断电可能导致仪表无法启动。\(manualConfirmation)",
+                        message: "\(request.title)\n\n\(targetInstructions) 写入时保持车辆供电。写错板型或断电可能导致仪表无法启动。\(manualConfirmation)",
                         confirmLabel: tftTransport.map { "通过 \($0.rawValue) 写入" } ?? "确认写入",
                         destructive: true,
                         onConfirm: { [weak self] in
@@ -606,6 +600,7 @@ final class AppModel: ObservableObject {
     }
 
     private struct WriteSelection: Equatable {
+        let requestID: UUID
         let profile: FirmwareProfile
         let deviceID: UUID?
         let connectionGeneration: UUID
@@ -621,7 +616,7 @@ final class AppModel: ObservableObject {
         case .customTFT: custom = customTFT
         default: custom = nil
         }
-        return WriteSelection(profile: profile, deviceID: connectedDeviceID, connectionGeneration: connectionGeneration,
+        return WriteSelection(requestID: writeRequestID, profile: profile, deviceID: connectedDeviceID, connectionGeneration: connectionGeneration,
                               serial: identity?.serial,
                               customName: custom?.name, customData: custom?.data)
     }
@@ -630,66 +625,62 @@ final class AppModel: ObservableObject {
         identity.map { String(VehicleModelCatalog.normalize($0.serial).prefix(4)) }
     }
 
-    var canWriteMmax2TftReferences: Bool {
-        connected && authenticated && connectedDeviceID != nil
-            && profile == .mmax2 && connectedModelCode == "1RDA"
+    var firmwareProfileWarning: String? {
+        guard let identity else { return nil }
+        return VehicleModelCatalog.firmwareWarning(for: identity.serial, profile: profile)
     }
 
-    var matchingFirmwareProfiles: [FirmwareProfile] {
-        VehicleModelCatalog.firmwareProfiles(for: identity?.serial)
-    }
-
-    var canWriteBuiltInFirmware: Bool {
-        authenticated && matchingFirmwareProfiles.contains(profile)
-    }
-
-    func canSelectFirmwareProfile(_ target: FirmwareProfile) -> Bool {
-        !authenticated || matchingFirmwareProfiles.contains(target)
+    var isOperationIdle: Bool {
+        !busy && !extraBusy && !throttleBusy
     }
 
     func selectFirmwareProfile(_ target: FirmwareProfile) {
-        guard !busy, !extraBusy, !throttleBusy, canSelectFirmwareProfile(target) else { return }
+        guard isOperationIdle, profile != target else { return }
         profile = target
         persistProfile()
+        appendLog("[MODEL] 手动选择方案：\(target.rawValue)")
     }
 
-    private func validateSpecialFirmwareTarget(_ kind: WriteKind) -> Bool {
-        if kind == .mmax2TftReference || kind == .mmax2TftCardToggle {
-            guard canWriteMmax2TftReferences else {
-                alert = AlertState(title: "车辆型号不匹配", message: "请连接并认证序列号以 1RDA 开头的 MMAX2 110P。")
-                return false
-            }
-            return true
+    // 按钮、首次确认和真正开始写入共用同一套检查。常规方案允许手选，专用包单独核对。
+    func writeRestriction(_ kind: WriteKind) -> String? {
+        guard connected, authenticated, connectedDeviceID != nil, identity != nil else {
+            return "请先连接车辆并完成 Encryption2 认证。"
         }
-        if kind == .customDIS || kind == .customTFT { return true }
-        if kind == .disRescue {
-            alert = AlertState(title: "救砖固件暂不可写入", message: "F2z 110 v865 救砖包仍需核对适用车辆的序列号前缀。")
-            return false
+        guard selfTestOK == true else {
+            return "请在「关于」中运行协议自检，全部通过后才能写入。"
         }
-        guard canWriteBuiltInFirmware else {
-            alert = AlertState(title: "车辆型号不匹配", message: "请连接并认证与该内置固件匹配的车辆。")
-            return false
+        if kind == .customDIS { return customDIS == nil ? "请先选择自定义 DIS 文件。" : nil }
+        if kind == .customTFT { return customTFT == nil ? "请先选择自定义 TFT 文件。" : nil }
+        guard let asset = kind.bundledAsset(for: profile), !asset.bundledAsOriginal else {
+            return "当前方案没有该项可写入的固件。"
+        }
+        if let state = checks[asset.fileName], state != "OK" {
+            return state == "校验中…" ? state : "文件校验失败，请重新校验。"
+        }
+        if profile == .f2z110 && connectedModelCode == "0KDK" {
+            return "F2z 110 Max 请选择 DIS v2401 方案。"
         }
         switch kind {
-        case .disStock:
-            guard FirmwareCatalog.stock(for: profile)?.bundledAsOriginal == false else {
-                alert = AlertState(title: "原厂固件不可写入", message: "当前方案没有通过写入格式校验的原厂包。")
-                return false
-            }
-            return true
-        case .disSpeed:
-            guard FirmwareCatalog.speed(for: profile) != nil else {
-                alert = AlertState(title: "没有显示固件", message: "当前方案没有内置显示固件。")
-                return false
-            }
-            return true
+        case .mmax2TftReference, .mmax2TftCardToggle:
+            return connectedModelCode == "1RDA" ? nil : "参考包仅限 1RDA 的 MMAX2 110P。"
+        case .disRescue:
+            return "适用车型前缀待核实，暂不可写入。"
         case .lightingFirmware, .lightingFirmwareV12, .lightingFirmwareV13, .lightingFirmwareV14, .mzMixPowerPanel:
-            return profile == .mzmix2024 && connectedModelCode == "0WDA"
+            return canUseMzMixControls ? nil : "该专用包仅限 MZMIX2024（0WDA）。"
         case .mz3SpeedToggleFirmware, .mz3TftEgg:
-            return profile == .mz3_30
+            return canUseMz3Display ? nil : "该专用包仅限 MZ3 30（4LDA / 4LDB）。"
         default:
-            return true
+            return nil
         }
+    }
+
+    private func validateWrite(_ kind: WriteKind) -> Bool {
+        guard isOperationIdle else { return false }
+        if let reason = writeRestriction(kind) {
+            alert = AlertState(title: "暂时无法写入", message: reason)
+            return false
+        }
+        return true
     }
 
     @discardableResult
@@ -725,7 +716,7 @@ final class AppModel: ObservableObject {
             alert = AlertState(title: "车辆或固件方案已改变", message: "请重新确认要写入的固件。")
             return
         }
-        guard !busy, !extraBusy, !throttleBusy, validateSpecialFirmwareTarget(kind) else { return }
+        guard validateWrite(kind) else { return }
         busy = true
         progress = 0
         otaStartedAt = Date()
@@ -955,7 +946,7 @@ final class AppModel: ObservableObject {
     // MARK: - 油门爆闪
 
     func readThrottle() {
-        guard authenticated, !throttleBusy else { return }
+        guard canUseMzMixControls, isOperationIdle else { return }
         throttleBusy = true
         Task {
             defer { throttleBusy = false }
@@ -972,7 +963,7 @@ final class AppModel: ObservableObject {
     }
 
     func writeThrottle() {
-        guard authenticated, !throttleBusy else { return }
+        guard canUseMzMixControls, isOperationIdle else { return }
         if throttle.enabled && throttle.thresholdPercent >= 100 {
             alert = AlertState(title: "阈值 100% 不会触发",
                                message: "固件判断的是 raw*100 > 阈值*峰值，阈值 100% 时永远不成立。建议设 30–80%。")
@@ -999,7 +990,7 @@ final class AppModel: ObservableObject {
     }
 
     func resetThrottle() {
-        guard authenticated, !throttleBusy else { return }
+        guard canUseMzMixControls, isOperationIdle else { return }
         throttleBusy = true
         Task {
             defer { throttleBusy = false }
@@ -1015,7 +1006,7 @@ final class AppModel: ObservableObject {
     }
 
     func readThrottleInputs() {
-        guard authenticated, !throttleBusy else { return }
+        guard canUseMzMixControls, isOperationIdle else { return }
         throttleBusy = true
         Task {
             defer { throttleBusy = false }
@@ -1163,7 +1154,7 @@ final class AppModel: ObservableObject {
             stopPowerPolling()
             return
         }
-        guard profile == .mzmix2024, authenticated, !busy, !extraBusy, !throttleBusy else { return }
+        guard canUseMzMixControls, isOperationIdle else { return }
         powerPolling = target
         powerPollingError = nil
         extraBusy = true
@@ -1176,7 +1167,7 @@ final class AppModel: ObservableObject {
                 self?.extraBusy = false
             }
             var failures = 0
-            while !Task.isCancelled, self?.authenticated == true, self?.connectedDeviceID == deviceID {
+            while !Task.isCancelled, self?.canUseMzMixControls == true, self?.connectedDeviceID == deviceID {
                 do {
                     switch target {
                     case .diagnostic:
@@ -1215,8 +1206,8 @@ final class AppModel: ObservableObject {
         powerPollingError = nil
     }
 
-    var canUseDisplayCap: Bool {
-        authenticated && profile == .mzmix2024 && connectedModelCode == "0WDA"
+    var canUseMzMixControls: Bool {
+        connected && authenticated && profile == .mzmix2024 && connectedModelCode == "0WDA"
     }
 
     func readDisplayCap() {
@@ -1229,7 +1220,7 @@ final class AppModel: ObservableObject {
     }
 
     private func updateDisplayCap(_ enabled: Bool?) {
-        guard canUseDisplayCap else { return }
+        guard canUseMzMixControls else { return }
         let deviceID = connectedDeviceID
         let serial = identity?.serial
         runExtra(enabled == nil ? "读取表显修复状态" : "设置表显修复") {
@@ -1240,7 +1231,7 @@ final class AppModel: ObservableObject {
                 } else {
                     state = try await self.client.readDisplayCap()
                 }
-                guard self.canUseDisplayCap, self.connectedDeviceID == deviceID,
+                guard self.canUseMzMixControls, self.connectedDeviceID == deviceID,
                       self.identity?.serial == serial else { return }
                 self.displayCapEnabled = state
             } catch {
@@ -1315,7 +1306,7 @@ final class AppModel: ObservableObject {
     }
 
     private func runExtra(_ title: String, _ action: @escaping () async throws -> Void) {
-        guard authenticated, !busy, !extraBusy, !throttleBusy else { return }
+        guard canUseMzMixControls, isOperationIdle else { return }
         extraBusy = true
         Task {
             defer { extraBusy = false }
@@ -1431,9 +1422,10 @@ final class AppModel: ObservableObject {
 
 // MARK: - 写入类型
 
-enum WriteKind {
+enum WriteKind: CaseIterable {
     case disStock
     case disSpeed
+    case nzmixStandbyPink
     case disVoltageStock
     case disVoltageUnlock
     case disRescue
@@ -1461,6 +1453,7 @@ enum WriteKind {
         switch self {
         case .disStock: return "DIS 原厂"
         case .disSpeed: return "DIS 显示解锁"
+        case .nzmixStandbyPink: return FirmwareCatalog.nzmixStandbyPink.label
         case .disVoltageStock: return "DIS 原厂 + 时间电压"
         case .disVoltageUnlock: return "DIS 显示解锁 + 时间电压"
         case .disRescue: return "DIS F2Z 救砖"
@@ -1505,6 +1498,10 @@ enum WriteKind {
                 message: "\(asset.fileName)\nsize \(asset.size)\n\(asset.thirdParty ? "⚠️ 第三方用户上传固件，请自行确认来源。\n" : "")"
                     + effect
             )
+        case .nzmixStandbyPink:
+            let asset = FirmwareCatalog.nzmixStandbyPink
+            return Description(title: asset.label,
+                               message: "\(asset.fileName)\n\(asset.size) 字节\n\n第三方灯效固件，仅适用于 NZMIX 的 DIS 板，实车兼容性待验证。")
         case .disVoltageStock, .disVoltageUnlock:
             let stock = (self == .disVoltageStock)
             let asset = FirmwareCatalog.voltage(for: profile, stock: stock)
@@ -1579,64 +1576,42 @@ enum WriteKind {
         }
     }
 
+    /// 按钮与实际读取使用同一份资源映射，避免校验和写入指向不同的包。
+    func bundledAsset(for profile: FirmwareProfile) -> FirmwareAsset? {
+        switch self {
+        case .disStock: return FirmwareCatalog.stock(for: profile)
+        case .disSpeed: return FirmwareCatalog.speed(for: profile)
+        case .disVoltageStock, .disVoltageUnlock:
+            return FirmwareCatalog.voltage(for: profile, stock: self == .disVoltageStock)
+        case .disRescue: return FirmwareCatalog.rescue(for: profile)
+        case .tftStock: return FirmwareCatalog.tft(for: profile)
+        case .nzmixStandbyPink: return profile == .nzmix ? FirmwareCatalog.nzmixStandbyPink : nil
+        case .mz3SpeedToggleFirmware: return profile == .mz3_30 ? FirmwareCatalog.mz3SpeedToggle : nil
+        case .mz3TftEgg: return profile == .mz3_30 ? FirmwareCatalog.mz3TftEgg : nil
+        case .mmax2TftReference: return profile == .mmax2 ? FirmwareCatalog.mmax2TftReference : nil
+        case .mmax2TftCardToggle: return profile == .mmax2 ? FirmwareCatalog.mmax2TftCardToggle : nil
+        case .lightingFirmware: return profile == .mzmix2024 ? FirmwareCatalog.lightingFirmware : nil
+        case .lightingFirmwareV12: return profile == .mzmix2024 ? FirmwareCatalog.lightingFirmwareV12 : nil
+        case .lightingFirmwareV13: return profile == .mzmix2024 ? FirmwareCatalog.lightingFirmwareV13 : nil
+        case .lightingFirmwareV14: return profile == .mzmix2024 ? FirmwareCatalog.lightingFirmwareV14 : nil
+        case .mzMixPowerPanel: return profile == .mzmix2024 ? FirmwareCatalog.mzMixPowerPanel : nil
+        case .customDIS, .customTFT: return nil
+        }
+    }
+
     func loadData(profile: FirmwareProfile, customDIS: CustomFirmware?, customTFT: CustomFirmware?) throws -> Data {
         switch self {
-        case .disStock:
-            guard let asset = FirmwareCatalog.stock(for: profile) else {
-                throw BLEError.message("当前方案没有原厂恢复固件")
-            }
-            return try FirmwareCatalog.load(asset)
-        case .disSpeed:
-            guard let asset = FirmwareCatalog.speed(for: profile) else {
-                throw BLEError.message("当前方案没有内置显示固件")
-            }
-            return try FirmwareCatalog.load(asset)
-        case .disVoltageStock:
-            guard let asset = FirmwareCatalog.voltage(for: profile, stock: true) else {
-                throw BLEError.message("当前型号没有时间电压固件")
-            }
-            return try FirmwareCatalog.load(asset)
-        case .disVoltageUnlock:
-            guard let asset = FirmwareCatalog.voltage(for: profile, stock: false) else {
-                throw BLEError.message("当前型号没有时间电压固件")
-            }
-            return try FirmwareCatalog.load(asset)
-        case .mz3SpeedToggleFirmware:
-            return try FirmwareCatalog.load(FirmwareCatalog.mz3SpeedToggle)
-        case .mz3TftEgg:
-            return try FirmwareCatalog.load(FirmwareCatalog.mz3TftEgg)
-        case .mmax2TftReference, .mmax2TftCardToggle:
-            guard profile == .mmax2 else {
-                throw BLEError.message("请先选择 MMAX2 110P 方案")
-            }
-            let asset = self == .mmax2TftReference ? FirmwareCatalog.mmax2TftReference : FirmwareCatalog.mmax2TftCardToggle
-            return try FirmwareCatalog.load(asset)
-        case .lightingFirmware:
-            return try FirmwareCatalog.load(FirmwareCatalog.lightingFirmware)
-        case .lightingFirmwareV12:
-            return try FirmwareCatalog.load(FirmwareCatalog.lightingFirmwareV12)
-        case .lightingFirmwareV13:
-            return try FirmwareCatalog.load(FirmwareCatalog.lightingFirmwareV13)
-        case .lightingFirmwareV14:
-            return try FirmwareCatalog.load(FirmwareCatalog.lightingFirmwareV14)
-        case .mzMixPowerPanel:
-            return try FirmwareCatalog.load(FirmwareCatalog.mzMixPowerPanel)
-        case .disRescue:
-            guard let asset = FirmwareCatalog.rescue(for: profile) else {
-                throw BLEError.message("当前型号没有救砖固件")
-            }
-            return try FirmwareCatalog.load(asset)
-        case .tftStock:
-            guard let asset = FirmwareCatalog.tft(for: profile) else {
-                throw BLEError.message("当前型号没有 TFT 内置固件")
-            }
-            return try FirmwareCatalog.load(asset)
         case .customDIS:
             guard let customDIS else { throw BLEError.message("尚未选择自定义 DIS 文件") }
             return customDIS.data
         case .customTFT:
             guard let customTFT else { throw BLEError.message("尚未选择自定义 TFT 文件") }
             return customTFT.data
+        default:
+            guard let asset = bundledAsset(for: profile) else {
+                throw BLEError.message("当前方案没有该项内置固件")
+            }
+            return try FirmwareCatalog.load(asset)
         }
     }
 }

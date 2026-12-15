@@ -27,7 +27,7 @@ Sources/
     ScanSheet.swift              扫描列表 + 免责声明
     Theme.swift                  深色主题组件
 Resources/
-  Firmware/*.bin                 13 个推荐固件（与上游一致）
+  Firmware/*.fw                  内置固件，写入前按清单还原并校验原始 BIN
   Assets.xcassets/AppIcon        1024 图标
 project.yml                      XcodeGen 工程描述
 .github/workflows/ios.yml        macOS 构建 + 产出未签名 IPA
@@ -103,7 +103,7 @@ zip -qry NinebotDebug-unsigned.ipa Payload
 | 写特征 | 优先 WRITE_NO_RESPONSE，250 ms 回调节流 | 优先 `.withoutResponse`，用 `canSendWriteWithoutResponse` + `peripheralIsReady` 背压 |
 | DIS 分包 | 协商 MTU 达到要求时发送 224 字节，否则 128 字节 | 根据 CoreBluetooth 无应答写入上限选择 224 或 128 字节 |
 | 认证 | 每次操作前 `precomm()` | 连接后自动 `precomm()`，登录/配对复用已读身份 |
-| 扫描结束 | 8 秒后弹窗选择 | 8 秒后自动打开设备列表，不自动连接 |
+| 扫描结束 | 常规扫描约 8 秒，仅有一个候选时自动连接 | 约 12 秒后显示列表，由用户选车，也可直接重连上次车辆 |
 | 固件校验 | 大小 + SHA-256 常量 | 同样校验，失败直接拒绝写入 |
 | 灯条 | 自定义色轮 | 系统 ColorPicker（相同 142/157 索引与 4 字节 RGBW） |
 | 免责声明 | 启动弹窗 | 全屏声明，必须勾选 |
@@ -111,6 +111,10 @@ zip -qry NinebotDebug-unsigned.ipa Payload
 已实现：Encryption2 认证、临时配对、DIS IAP（原厂/显示解锁/时间电压 V1·V2）、
 TFT IAP、自定义固件导入、断点续传（TFT 协议返回 resumeIndex 时）、status=5 重传、IAP RESET。
 未实现：上游的启动图/全屏动画自定义包（上游本身也已移除）。
+
+### 固件选择与写入
+
+读取车辆身份后，App 根据序列号前四位自动选择已知车型的方案。认证前后都能手动切换型号。遇到共用前缀、未收录车型或识别结果与手选方案不一致时，请先核对仪表板型号、固件版本和文件来源。文件哈希一致只能证明内容相同，不能确认车辆兼容性。
 
 写入任何固件前，App 会通过已认证的车辆蓝牙连接读取主电池电量。电量等于或低于 30%，或无法读取有效电量时，会弹窗并阻止写入。
 
@@ -231,3 +235,10 @@ F2z 110 Max DIS v2401 的原厂和显示解锁包已加入校验和差异查看�
 
 - MZMIX2024（`0WDA`）新增 DIS v601 灯效固件 v14，由老杨不喝汤提供。上游新增仪表灯效设置，写入继续核对认证后的车型并要求二次确认。
 - NZMIX 固件清单新增无糖红茶提供的「待机粉色呼吸加速爆闪」，可浏览和校验。两份原始 BIN 均已按上游公布的 SHA-256 校验，实车写入待验证。[Android v2.9.0](https://github.com/EVWD1337/NinebotDebug/releases/tag/v2.9.0)
+
+## iOS 2.9.0（Build 102）固件选择
+
+- 常规内置 DIS 和 TFT 支持认证后手动选择。F90M／老款 FZMix 的 DIS v2.5.11 可选原厂和第三方包，尚未验证 FZ110 兼容性。NZMIX 补齐「待机粉色呼吸加速爆闪」写入入口。
+- 写入需通过协议自检和两次确认。第二次确认再次显示固件名称。换车、切换方案或发起新写入请求后，旧确认失效。沿用 Build 101 的车辆电量保护。
+- 内置专用包保留车型检查。MMAX2 参考 TFT 仅开放给 1RDA，MZMIX2024 灯效和功率面板仅开放给 0WDA，MZ3 专用包仅开放给 4LDA 和 4LDB。0KDK 仍按 F2z 110 Max 识别，不能写入普通版 v865 或临时 TFT v342。F2z 救砖包仍只供校验。
+- 本次未改变固件内容，未做实车写入测试。
