@@ -776,6 +776,40 @@ final class VehicleBLEClient: NSObject {
 
     // MARK: - OTA
 
+    func readVehicleBattery(for deviceID: UUID, expectedConnection: UUID? = nil) async throws
+        -> (percentage: Int?, connection: UUID) {
+        let connection = try await runOnQueue {
+            let connection = expectedConnection ?? self.connectionID
+            try self.requireFirmwareConnection(connection)
+            guard self.peripheral?.identifier == deviceID else {
+                throw BLEError.message("车辆已改变，请重新确认要写入的固件")
+            }
+            return connection
+        }
+        let reply = try await performRequest(
+            initial: false, timeout: 2.5,
+            predicate: {
+                FirmwareWriteBattery.matchesReply($0, board: Self.disBoardId,
+                                                  destination: Self.protocolBtId, command: Self.cmdReadAck)
+            },
+            teardownOnTimeout: false, reportTimeoutStatus: false
+        ) {
+            try self.requireFirmwareConnection(connection)
+            guard !self.busy else { throw BLEError.message("已有固件或诊断操作正在执行") }
+            try self.sendEncryptedRequest(Self.buildBoardPlainFrame(
+                board: Self.disBoardId, command: Self.cmdRead, index: FirmwareWriteBattery.register, data: Data([2])
+            ))
+        }
+        try await runOnQueue { try self.requireFirmwareConnection(connection) }
+        return (FirmwareWriteBattery.percentage(from: reply), connection)
+    }
+
+    private func requireFirmwareConnection(_ connection: UUID) throws {
+        guard connectionID == connection, authenticated, peripheral?.state == .connected else {
+            throw BLEError.message("蓝牙连接已改变，请重新确认要写入的固件")
+        }
+    }
+
     func readTftWiFiInfo(onStage: @escaping (String) -> Void) async throws -> TftWiFiInfo {
         try Task.checkCancellation()
         let session = try await runOnQueue {
@@ -874,6 +908,7 @@ final class VehicleBLEClient: NSObject {
 
     func writeDIS(
         firmware: Data,
+        expectedConnection: UUID,
         onStage: @escaping (String) -> Void,
         onProgress: @escaping (Int, Int, Int) -> Void
     ) async throws {
@@ -881,7 +916,8 @@ final class VehicleBLEClient: NSObject {
             throw BLEError.message("DIS 固件大小无效")
         }
         let (connection, chunkLength) = try await runOnQueue {
-            guard self.authenticated, let peripheral = self.peripheral, let tx = self.txCharacteristic else {
+            try self.requireFirmwareConnection(expectedConnection)
+            guard let peripheral = self.peripheral, let tx = self.txCharacteristic else {
                 throw BLEError.message("车辆尚未完成 Encryption2 认证")
             }
             guard !self.busy, self.pending == nil else {
@@ -979,12 +1015,18 @@ final class VehicleBLEClient: NSObject {
 
     func writeTFT(
         firmware: Data,
+        expectedConnection: UUID,
         onStage: @escaping (String) -> Void,
         onProgress: @escaping (Int, Int, Int) -> Void
     ) async throws {
-        guard authenticated else { throw BLEError.message("车辆尚未完成 Encryption2 认证") }
-        busy = true
-        defer { busy = false }
+        try await runOnQueue {
+            try self.requireFirmwareConnection(expectedConnection)
+            guard !self.busy, self.pending == nil else {
+                throw BLEError.message("已有固件或诊断操作正在执行")
+            }
+            self.busy = true
+        }
+        defer { queue.sync { busy = false } }
 
         let checksum = ninebotIapChecksum(firmware)
         var beginData = Data.le32(UInt32(firmware.count))
@@ -993,7 +1035,8 @@ final class VehicleBLEClient: NSObject {
 
         let begin = try await sendBoardIapAndWait(
             board: Self.tftBoardId, command: Self.cmdIapBegin, index: 0,
-            data: beginData, timeout: 5, stage: "TFT IAP BEGIN", minimumAckIndex: -1
+            data: beginData, timeout: 5, stage: "TFT IAP BEGIN", minimumAckIndex: -1,
+            expectedConnection: expectedConnection
         )
         try Self.requireIapSuccess(begin, stage: "TFT IAP BEGIN")
 
@@ -1034,7 +1077,8 @@ final class VehicleBLEClient: NSObject {
                 let response = try await sendBoardIapAndWait(
                     board: Self.tftBoardId, command: Self.cmdIapWrite, index: indexField & 0xFF,
                     data: chunk, timeout: 5,
-                    stage: "TFT IAP WRITE \(packetIndex)", minimumAckIndex: minimumAckIndex
+                    stage: "TFT IAP WRITE \(packetIndex)", minimumAckIndex: minimumAckIndex,
+                    expectedConnection: expectedConnection
                 )
                 ackStatus = response.u8(6)
                 let responseData = Self.iapPayload(response)
@@ -1043,6 +1087,7 @@ final class VehicleBLEClient: NSObject {
                 }
             } else {
                 try await runOnQueue {
+                    try self.requireFirmwareConnection(expectedConnection)
                     try self.sendEncryptedNoWait(
                         Self.buildBoardPlainFrame(board: Self.tftBoardId, command: Self.cmdIapWrite,
                                                   index: indexField & 0xFF, data: chunk)
@@ -1075,12 +1120,14 @@ final class VehicleBLEClient: NSObject {
         onStage(String(format: "TFT 分包完成，发送 IAP CRC 0x%08X", checksum))
         let crcReply = try await sendBoardIapAndWait(
             board: Self.tftBoardId, command: Self.cmdIapCrc, index: 0,
-            data: Data.le32(checksum), timeout: 5, stage: "TFT IAP CRC", minimumAckIndex: -1
+            data: Data.le32(checksum), timeout: 5, stage: "TFT IAP CRC", minimumAckIndex: -1,
+            expectedConnection: expectedConnection
         )
         try Self.requireIapSuccess(crcReply, stage: "TFT IAP CRC")
 
         onStage("TFT IAP CRC 成功，发送 IAP RESET")
         try await runOnQueue {
+            try self.requireFirmwareConnection(expectedConnection)
             try self.sendEncryptedNoWait(
                 Self.buildBoardPlainFrame(board: Self.tftBoardId, command: Self.cmdIapReset, index: 0, data: Data())
             )
@@ -1094,7 +1141,7 @@ final class VehicleBLEClient: NSObject {
 
     private func sendBoardIapAndWait(
         board: Int, command: Int, index: Int, data: Data,
-        timeout: TimeInterval, stage: String, minimumAckIndex: Int, expectedConnection: UUID? = nil
+        timeout: TimeInterval, stage: String, minimumAckIndex: Int, expectedConnection: UUID
     ) async throws -> Data {
         do {
             return try await performRequest(
@@ -1108,11 +1155,7 @@ final class VehicleBLEClient: NSObject {
                         && Self.isMatchingIapAck(frame, minimumAckIndex: minimumAckIndex)
                 }
             ) {
-                if let expectedConnection {
-                    guard self.connectionID == expectedConnection, self.authenticated else {
-                        throw BLEError.message("蓝牙连接已改变，DIS 写入已停止")
-                    }
-                }
+                try self.requireFirmwareConnection(expectedConnection)
                 try self.sendEncryptedRequest(
                     Self.buildBoardPlainFrame(board: board, command: command, index: index, data: data)
                 )

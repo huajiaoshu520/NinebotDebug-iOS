@@ -692,6 +692,32 @@ final class AppModel: ObservableObject {
         }
     }
 
+    @discardableResult
+    private func checkFirmwareWriteBattery(
+        _ kind: WriteKind, selection: WriteSelection, expectedConnection: UUID? = nil
+    ) async throws -> UUID {
+        let currentSelection = { self.connected && self.authenticated && self.writeSelection(for: kind) == selection }
+        guard currentSelection(), let deviceID = selection.deviceID else {
+            throw BLEError.message("车辆或固件方案已改变，请重新确认后再写入")
+        }
+        let reading: (percentage: Int?, connection: UUID)
+        do {
+            reading = try await client.readVehicleBattery(for: deviceID, expectedConnection: expectedConnection)
+        } catch {
+            guard currentSelection() else {
+                throw BLEError.message("车辆或固件方案已改变，请重新确认后再写入")
+            }
+            appendLog("[电量] 读取车辆电量失败：\(error.localizedDescription)")
+            throw FirmwareWriteBattery.CheckError.unavailable
+        }
+        guard currentSelection() else {
+            throw BLEError.message("车辆或固件方案已改变，请重新确认后再写入")
+        }
+        let percent = try FirmwareWriteBattery.checkedPercentage(reading.percentage)
+        appendLog("[电量] 车辆电量 \(percent)%，允许写入")
+        return reading.connection
+    }
+
     private func executeWrite(
         _ kind: WriteKind, selection: WriteSelection, tftTransport: TftWriteTransport?, manualHotspot: ManualTftHotspot?
     ) {
@@ -706,10 +732,8 @@ final class AppModel: ObservableObject {
         otaLastAt = nil
         otaLastPacket = 0
         otaMsPerPacket = 0
-        progressDetail = "固件已校验，准备写入 · 剩余时间计算中"
-        stage = "准备固件…"
-        let route = tftTransport.map { "（\($0.rawValue)）" } ?? ""
-        appendLog("===== 开始写入 \(kind.logTitle)\(route) =====")
+        progressDetail = ""
+        stage = "正在读取车辆电量…"
         Task {
             UIApplication.shared.isIdleTimerDisabled = true
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -720,9 +744,11 @@ final class AppModel: ObservableObject {
             var wifiPreparing = false
             var recoveryHotspot: TftWiFiInfo?
             do {
-                guard authenticated, writeSelection(for: kind) == selection else {
-                    throw BLEError.message("车辆或固件方案已改变，请重新确认后再写入")
-                }
+                let connection = try await checkFirmwareWriteBattery(kind, selection: selection)
+                stage = "准备固件…"
+                progressDetail = "固件已校验，准备写入 · 剩余时间计算中"
+                let route = tftTransport.map { "（\($0.rawValue)）" } ?? ""
+                appendLog("===== 开始写入 \(kind.logTitle)\(route) =====")
                 let firmware = try kind.loadData(profile: selection.profile,
                                                  customDIS: customDIS,
                                                  customTFT: customTFT)
@@ -771,17 +797,17 @@ final class AppModel: ObservableObject {
                             firmware: firmware, host: hotspot.host,
                             validateConnection: {
                                 try await TftWiFiNetwork.verifyCurrentHotspot(hotspot, allowing: mode.verification)
-                                guard self.connected, self.authenticated, self.writeSelection(for: kind) == selection else {
-                                    throw BLEError.message("车辆或固件方案已改变，请重新确认后再写入")
-                                }
+                                try await self.checkFirmwareWriteBattery(kind, selection: selection, expectedConnection: connection)
                             },
                             onBegin: { wifiPreparing = false }, onStage: onStage, onProgress: onProgress
                         )
                     }
                 case .bluetooth:
-                    try await client.writeTFT(firmware: firmware, onStage: onStage, onProgress: onProgress)
+                    try await client.writeTFT(firmware: firmware, expectedConnection: connection,
+                                              onStage: onStage, onProgress: onProgress)
                 case nil:
-                    try await client.writeDIS(firmware: firmware, onStage: onStage, onProgress: onProgress)
+                    try await client.writeDIS(firmware: firmware, expectedConnection: connection,
+                                              onStage: onStage, onProgress: onProgress)
                 }
                 mz3SpeedDisplay = nil
                 displayCapEnabled = nil
@@ -795,6 +821,13 @@ final class AppModel: ObservableObject {
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 status = "已发送重启请求，等待仪表重启。当前固件版本待核对。"
                 appendLog("===== 传输及校验完成，已发送重启请求 =====")
+            } catch let batteryError as FirmwareWriteBattery.CheckError {
+                stage = "已阻止写入"
+                progressDetail = ""
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
+                status = batteryError.localizedDescription
+                appendLog("[电量] \(status)")
+                alert = AlertState(title: batteryError.title, message: status)
             } catch {
                 stage = "写入失败"
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
