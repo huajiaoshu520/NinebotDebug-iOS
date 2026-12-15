@@ -111,6 +111,11 @@ enum TftWiFiNetwork {
             try Task.checkCancellation()
             if matches(await NEHotspotNetwork.fetchCurrent(), hotspot) {
                 try Task.checkCancellation()
+                if addedConfiguration {
+                    // 与安卓一致，给新加入的热点留出获取地址和建立路由的时间。
+                    try await Task.sleep(for: .milliseconds(350))
+                    try await verifyCurrentHotspot(hotspot)
+                }
                 onStage("TFT Wi-Fi：已确认连接到仪表热点")
                 try await perform()
                 return

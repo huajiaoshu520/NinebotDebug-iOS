@@ -332,16 +332,16 @@ final class NetworkTcpConnection: TftTcpConnection, @unchecked Sendable {
                     guard let self else { return }
                     switch state {
                     case .ready:
-                        guard !settled else { return }
                         self.failureReason = nil
                         self.localNetworkDenied = false
+                        guard !settled else { return }
                         settle(.success(()))
                         self.receiveLoop(connection)
-                    case .waiting(.posix(.ECANCELED)), .failed(.posix(.ECANCELED)):
+                    case .failed(.posix(.ECANCELED)):
                         settle(.failure(CancellationError()))
                         connection.cancel()
                     case .waiting(let error):
-                        // 没有路由、没有「本地网络」权限时会一直停在这里：记下原因，等超时再报错
+                        // 包括 ECANCELED 在内的 waiting 允许系统恢复。真正取消由任务或终止状态处理。
                         self.failureReason = Self.describe(error)
                         self.localNetworkDenied = self.localNetworkDenied
                             || connection.currentPath?.unsatisfiedReason == .localNetworkDenied

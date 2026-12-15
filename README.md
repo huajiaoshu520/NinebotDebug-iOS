@@ -262,3 +262,10 @@ F2z 110 Max DIS v2401 的原厂和显示解锁包已加入校验和差异查看�
 - 跟随 [Android 2.9.0 Build 84](https://github.com/EVWD1337/NinebotDebug/releases/tag/v2.9.0-build84) 和 [iOS 移植版](https://github.com/Jun28-CncU/NinebotDebug-iOS/commit/f7a2f735c352428c70b229bbc2cd7620e9144daf) 回退 NZMIX 第三方 DIS 固件。用「加速紫色爆闪解25」替换「待机粉色呼吸加速爆闪」，更新选择页和写入确认提示。NZMIX 原厂 V1.3.14 和 displayv4 保持不变。
 - 第三方文件 `NZMIX_DIS_ThirdParty_PurpleStrobe.bin` 为 102,408 字节，SHA-256 为 `6066979f355701cf663248c2269c828cb62013d2e1369154fe588c48b19c8747`。此包可能改变限速相关设置。请先核对车型、DIS 板及版本，遵守当地规定。未做实车验证。
 - 更新 App 不会自动写入车辆。TFT Wi-Fi 传输逻辑沿用 Build 103。
+
+## iOS 2.9.0（Build 105）
+
+- TFT Wi-Fi 写入采用 [Android 2.9.0 Build 84](https://github.com/EVWD1337/NinebotDebug/blob/aeedf1f20a0c754509285d761284ab8f898a24c3/app/src/main/java/com/reawork/tftpatcher/TftWifiOtaClient.java#L200-L243) 的成功应答规则。收到来源、命令和校验和有效的 WRITE 成功应答（`status=0`）后推进本批。仪表返回的序号不再决定成功与否，也不能让客户端跳过尚未发送的数据。第一次遇到不同序号时记录在运行日志中。
+- 仍按 `status=5` 指示的位置重发，最多 5 轮。已经收到的重传请求优先于迟到的成功应答。写入期间单次读取最多等 10 秒，整批保留 20 秒上限。未收到有效应答或连接断开时停止，不自动重启写入。末包按剩余长度发送。
+- 自动加入新热点后等 350 毫秒并复核热点。系统进入等待状态时允许恢复，用户取消和连接失败仍会终止。校验前清理重复应答，必须单独收到仪表校验成功的应答才发送重启请求。
+- 仅完成模拟器和本机 TCP 回环测试。未做实车验证。

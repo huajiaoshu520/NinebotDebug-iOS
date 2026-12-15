@@ -1,11 +1,8 @@
 import Foundation
 import Network
 
-/// NinebotDebug v2.8.5's TFT Wi-Fi OTA protocol over the instrument hotspot.
-///
-/// 传输的状态机。仪表的行为（按原厂 AP 固件读出）决定了下面三处和安卓版不同的地方：
-/// 窗口按「序号字段 = 序号 % window」划分；乱序的包每个都会换来一条重传请求（要等到安静再重发）；
-/// 校验之前要把迟到的旧确认读掉。都由 Tests/NinebotDebugTests 逐帧比对参考实现。
+/// TFT Wi-Fi OTA。WRITE 遵循 Android 2.9.0 Build 84 的成功应答语义。
+/// 合并同一批的重传请求，校验前清理迟到的 WRITE 应答。
 struct TftWiFiOTAClient {
     enum ConnectionError: LocalizedError {
         case localNetworkDenied
@@ -31,8 +28,9 @@ struct TftWiFiOTAClient {
 
     struct Timing {
         var beginTimeout: TimeInterval = 8
-        /// 安卓版是 10 秒；仪表写 flash 慢的时候留点余量
-        var writeTimeout: TimeInterval = 20
+        /// Android 的 SO_TIMEOUT 约束单次读取。保留整批上限，避免无效数据一直续期。
+        var writeTimeout: TimeInterval = 10
+        var writeWindowLimit: TimeInterval = 20
         var verifyTimeout: TimeInterval = 20
         /// 收到「重传」之后，等多久没有新的应答才算安静（车机对乱序的包会每包回一条重传请求）
         var quietAfterResend: TimeInterval = 0.5
@@ -158,6 +156,7 @@ struct TftWiFiOTAClient {
 
         // 2. IAP WRITE：一个窗口一个确认。序号字段 = 序号 % window；窗口最后一包或最后一包才应答
         var resends = 0
+        var loggedAlternateIndex = false
         while packetIndex < packetCount {
             let window = ack.window
             // 窗口按「序号字段 = 序号 % window」划分（车机在序号字段 == window-1 或最后一包时才应答）。
@@ -182,23 +181,27 @@ struct TftWiFiOTAClient {
             // 否则下一次读到的还是旧的重传请求（把它当成又一次失败，重传次数很快用完）。
             var resendFrom: Int?
             var confirmed = false
-            let writeDeadline = deadline(after: timing.writeTimeout)
+            let writeDeadline = deadline(after: timing.writeWindowLimit)
             var responseDeadline = writeDeadline
             while !confirmed {
                 guard let response = try await nextResponse(connection, stream: &stream, deadline: responseDeadline,
-                                                            events: events) else {
+                                                            readTimeout: timing.writeTimeout, events: events) else {
                     if resendFrom != nil { break }
                     throw BLEError.message(
-                        "等待车机确认第 \(windowEnd + 1)/\(packetCount) 包超时（车机没有应答，连接可能已被它断开）")
+                        "等待车机确认第 \(windowEnd + 1)/\(packetCount) 包超时，未收到有效的写入应答。")
                 }
                 let acknowledgedIndex = response.payload.count >= 4
                     ? Int(Int32(bitPattern: response.payload.u32le(0))) : nil
                 switch response.status {
                 case 0:
-                    // 旧仪表的应答可以没有序号。带序号时，只接受本窗口的完整确认。
-                    guard acknowledgedIndex == nil || acknowledgedIndex == windowEnd else { continue }
+                    // 先前已明确要求补包时，迟到的成功帧不能撤回重传请求。
+                    guard resendFrom == nil else { continue }
+                    // 与安卓一致，成功只推进已发送的这一批。返回序号不用于跳包。
+                    if let acknowledgedIndex, acknowledgedIndex != windowEnd, !loggedAlternateIndex {
+                        loggedAlternateIndex = true
+                        events.onStage("TFT Wi-Fi WRITE status=0，返回序号 \(acknowledgedIndex)，本批末序号 \(windowEnd)，按成功应答继续")
+                    }
                     confirmed = true
-                    resendFrom = nil
                 case 5:
                     let acknowledged = acknowledgedIndex ?? packetIndex - 1
                     guard ((packetIndex - 1)..<windowEnd).contains(acknowledged) else { continue }
@@ -271,21 +274,25 @@ struct TftWiFiOTAClient {
     private static func drain(_ connection: TftTcpConnection, stream: inout TftResponseStream,
                               events: Events) async throws {
         let drainDeadline = deadline(after: 0.05)
-        while ProcessInfo.processInfo.systemUptime < drainDeadline {
+        while true {
             try Task.checkCancellation()
-            let timeLeft = max(0, drainDeadline - ProcessInfo.processInfo.systemUptime)
-            guard case .data(let chunk) = await connection.receive(timeout: timeLeft) else { return }
-            stream.append(chunk)
+            // 同一段 TCP 数据可能携带多条成功应答，先清空已解析的缓存，再等新数据。
             read: while true {
                 switch stream.next() {
                 case .response(let frame):
                     events.onTrace("d", Hex.string(frame.raw))
+                    guard frame.status == 0 else {
+                        throw BLEError.message("TFT Wi-Fi IAP WRITE 失败：\(TftWiFiOta.statusText(frame.status))")
+                    }
                 case .invalid:
                     throw BLEError.message("车机应答的校验和不符，已停止（传输中止，不会安装）")
                 case nil:
                     break read
                 }
             }
+            let timeLeft = drainDeadline - ProcessInfo.processInfo.systemUptime
+            guard timeLeft > 0, case .data(let chunk) = await connection.receive(timeout: timeLeft) else { return }
+            stream.append(chunk)
         }
     }
 
@@ -294,7 +301,8 @@ struct TftWiFiOTAClient {
     }
 
     private static func nextResponse(_ connection: TftTcpConnection, stream: inout TftResponseStream,
-                                     deadline: TimeInterval, events: Events) async throws -> TftWireFrame? {
+                                     deadline: TimeInterval, readTimeout: TimeInterval? = nil,
+                                     events: Events) async throws -> TftWireFrame? {
         while true {
             try Task.checkCancellation()
             let timeLeft = deadline - ProcessInfo.processInfo.systemUptime
@@ -308,7 +316,7 @@ struct TftWiFiOTAClient {
             case nil:
                 break
             }
-            switch await connection.receive(timeout: timeLeft) {
+            switch await connection.receive(timeout: min(timeLeft, readTimeout ?? timeLeft)) {
             case .data(let chunk):
                 stream.append(chunk)
             case .closed(let reason):

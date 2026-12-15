@@ -287,26 +287,93 @@ final class TftWiFiOtaTransferTests: XCTestCase {
         XCTAssertEqual(run.receivedFrames.count, 1 + 2 + 1 + 1)
     }
 
-    func testPriorWindowAckCannotConfirmAnIncompleteWindow() async throws {
+    func testSuccessfulWriteAckWithConstantIndexAdvancesBySentWindow() async throws {
+        let firmware = Reference.firmware(count: 300 * 128)
+        let dash = TftMockDash(window: 128)
+        let pipe = PipeConnection(dash: dash)
+        let run = TransferRun()
+        let fixedAck = Hex.data(try XCTUnwrap(Reference.fixture.vectors["ack_127"]))
+        pipe.transformResponses = { request, replies in
+            guard request.u8(5) == TftWiFiOta.cmdIapWrite else { return replies }
+            return replies.map { $0.u8(6) == 0 ? fixedAck : $0 }
+        }
+        try await transfer(firmware, dash: dash, run: run, pipe: pipe)
+        XCTAssertEqual(run.receivedFrames.filter { $0 == hex(fixedAck) }.count, 3)
+        XCTAssertEqual(run.progress.filter { $0.percent < 100 }.map { $0.done }, [128, 256, 300])
+        XCTAssertEqual(run.sentFrames.count, 300 + 3)
+        XCTAssertEqual(run.resendRounds, 0)
+        XCTAssertEqual(run.stages.filter { $0.contains("WRITE status=0") }.count, 1)
+        assertDelivered(firmware, to: dash, "constant WRITE ACK index")
+    }
+
+    func testResendRequestIsNotLostWhenAStaleSuccessFollows() async throws {
+        let firmware = Reference.firmware(count: 20_000)
+        let dash = TftMockDash()
+        dash.dropOnce = [126]
+        let pipe = PipeConnection(dash: dash)
+        let run = TransferRun()
+        let stale = Hex.data(try XCTUnwrap(Reference.fixture.vectors["ack_127"]))
+        pipe.transformResponses = { request, replies in
+            guard request.u8(5) == TftWiFiOta.cmdIapWrite,
+                  replies.first?.u8(6) == 5 else { return replies }
+            return replies + [stale]
+        }
+        try await transfer(firmware, dash: dash, run: run, pipe: pipe)
+        XCTAssertEqual(run.resendRounds, 1)
+        assertDelivered(firmware, to: dash, "status 5 before stale success")
+    }
+
+    func testSilentHalfwayWindowDoesNotAdvanceWithoutAnAck() async throws {
+        let firmware = Reference.firmware(count: 512 * 128)
+        let dash = TftMockDash()
+        let pipe = PipeConnection(dash: dash)
+        let run = TransferRun()
+        XCTAssertEqual(TftWiFiOTAClient.Timing.production.writeTimeout, 10)
+        run.timing.writeTimeout = 0.05
+        pipe.muteAfterResponses = 2 // BEGIN + first window
+        do {
+            try await transfer(firmware, dash: dash, run: run, pipe: pipe)
+            XCTFail("a missing response is not status=0")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("256/512 包超时"), error.localizedDescription)
+        }
+        XCTAssertEqual(run.progress.last?.done, 128)
+        XCTAssertEqual(dash.expectedIndex, 255)
+        XCTAssertEqual(dash.beginCount, 1)
+        XCTAssertFalse(dash.installed)
+        XCTAssertEqual(run.sentFrames.count, 257)
+    }
+
+    private func assertVerifyRejection(_ firmware: Data, dash: TftMockDash, pipe: PipeConnection,
+                                       file: StaticString = #filePath, line: UInt = #line) async {
+        let run = TransferRun()
+        do {
+            try await transfer(firmware, dash: dash, run: run, pipe: pipe)
+            XCTFail("a stale WRITE ACK must not mask a rejected VERIFY", file: file, line: line)
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("校验失败"), error.localizedDescription,
+                          file: file, line: line)
+        }
+        let commands = run.sentFrames.map { Hex.data($0).u8(5) }
+        XCTAssertEqual(commands.last, TftWiFiOta.cmdIapCrc, file: file, line: line)
+        XCTAssertFalse(commands.contains(TftWiFiOta.cmdIapReset), file: file, line: line)
+        XCTAssertFalse(run.progress.contains { $0.percent == 100 }, file: file, line: line)
+        XCTAssertFalse(dash.verified, file: file, line: line)
+        XCTAssertFalse(dash.installed, file: file, line: line)
+    }
+
+    func testPriorWindowSuccessCannotHideIncompleteFirmwareAtVerify() async throws {
         let firmware = Reference.firmware(count: 20000)
         let dash = TftMockDash()
         dash.dropOnce = [156]
         let pipe = PipeConnection(dash: dash)
-        let run = TransferRun()
-        run.timing.writeTimeout = 0.1
         pipe.transformResponses = { request, replies in
             guard request.u8(5) == TftWiFiOta.cmdIapWrite, request.u8(6) == 28,
                   dash.expectedIndex == 155 else { return replies }
             return [Hex.data(Reference.fixture.vectors["ack_127"]!)] + replies
         }
-        do {
-            try await transfer(firmware, dash: dash, run: run, pipe: pipe)
-            XCTFail("the prior ACK cannot confirm this window")
-        } catch {
-            XCTAssertTrue(error.localizedDescription.contains("超时"), error.localizedDescription)
-        }
-        XCTAssertFalse(dash.verified)
-        XCTAssertFalse(run.sentFrames.contains { Hex.data($0).u8(5) == TftWiFiOta.cmdIapCrc })
+        await assertVerifyRejection(firmware, dash: dash, pipe: pipe)
+        XCTAssertTrue(dash.log.contains("drop packet 156"))
     }
 
     func testWindowAckArrivingAfterVerifyRequestCannotHideVerifyFailure() async throws {
@@ -329,19 +396,67 @@ final class TftWiFiOtaTransferTests: XCTestCase {
         XCTAssertFalse(run.sentFrames.contains { Hex.data($0).u8(5) == TftWiFiOta.cmdIapReset })
     }
 
+    private func unindexedSuccessAck() -> Data {
+        var legacyAck: [UInt8] = [0x5A, 0xA5, 0, 0x23, 0x3E, 0x0B, 0]
+        let checksum = ReferenceChecksum.of(legacyAck, from: 2, to: legacyAck.count)
+        legacyAck.append(contentsOf: [UInt8(checksum & 0xFF), UInt8(checksum >> 8)])
+        return Data(legacyAck)
+    }
+
+    func testCoalescedUnindexedWriteAcksCannotHideVerifyFailure() async throws {
+        let firmware = Reference.firmware(count: 20_000)
+        let dash = TftMockDash()
+        dash.corruptForVerify = true
+        let pipe = PipeConnection(dash: dash)
+        let ack = unindexedSuccessAck()
+        var injected = false
+        pipe.transformResponses = { request, replies in
+            guard request.u8(5) == TftWiFiOta.cmdIapWrite, dash.expectedIndex == 156,
+                  replies.count == 1 else { return replies }
+            // 同一 TCP 数据块的第二条成功应答仍属于 WRITE。
+            injected = true
+            return [ack + ack]
+        }
+        await assertVerifyRejection(firmware, dash: dash, pipe: pipe)
+        XCTAssertTrue(injected)
+    }
+
     func testTransferStillAcceptsUnindexedWindowAcknowledgements() async throws {
         let firmware = Reference.firmware(count: 20000)
         let dash = TftMockDash()
         let pipe = PipeConnection(dash: dash)
-        var legacyAck: [UInt8] = [0x5A, 0xA5, 0, 0x23, 0x3E, 0x0B, 0]
-        let checksum = ReferenceChecksum.of(legacyAck, from: 2, to: legacyAck.count)
-        legacyAck.append(contentsOf: [UInt8(checksum & 0xFF), UInt8(checksum >> 8)])
+        let legacyAck = unindexedSuccessAck()
         pipe.transformResponses = { request, replies in
             guard request.u8(5) == TftWiFiOta.cmdIapWrite else { return replies }
-            return replies.map { $0.u8(6) == 0 ? Data(legacyAck) : $0 }
+            return replies.map { $0.u8(6) == 0 ? legacyAck : $0 }
         }
         try await transfer(firmware, dash: dash, pipe: pipe)
         assertDelivered(firmware, to: dash, "unindexed acknowledgements")
+    }
+
+    func testEightByteTailIsSentUnpaddedAndMockRejectionStopsTransfer() async throws {
+        let firmware = Reference.firmware(count: 2 * 128 + 8)
+        let dash = TftMockDash()
+        let pipe = PipeConnection(dash: dash)
+        let run = TransferRun()
+        do {
+            try await transfer(firmware, dash: dash, run: run, pipe: pipe)
+            XCTFail("the mock rejects a payload of eight bytes")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("断开"), error.localizedDescription)
+        }
+        XCTAssertTrue(dash.log.contains("assert: payload too short"))
+        XCTAssertEqual(pipe.receivedFrames.count, 4)
+        let last = try XCTUnwrap(pipe.receivedFrames.last)
+        let tail = try XCTUnwrap(TftWireFrame(Hex.data(last)))
+        XCTAssertEqual(tail.command, TftWiFiOta.cmdIapWrite)
+        XCTAssertEqual(tail.index, 2)
+        XCTAssertEqual(tail.raw.count, 17)
+        XCTAssertEqual(tail.payload, Data(firmware.suffix(8)))
+        XCTAssertFalse(run.sentFrames.contains { Hex.data($0).u8(5) == TftWiFiOta.cmdIapReset })
+        XCTAssertFalse(run.progress.contains { $0.percent == 100 })
+        XCTAssertFalse(dash.verified)
+        XCTAssertFalse(dash.installed)
     }
 
     func testFailedTargetValidationDoesNotSendBegin() async throws {
