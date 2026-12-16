@@ -2,14 +2,15 @@ import XCTest
 @testable import NinebotDebug
 
 final class FirmwareWriteBatteryTests: XCTestCase {
-    func testWriteRequiresMoreThanThirtyPercent() throws {
-        for percent in [0, 12, 29, 30] {
+    func testWriteRequiresMoreThanTenPercent() throws {
+        for percent in 0...10 {
             XCTAssertThrowsError(try FirmwareWriteBattery.checkedPercentage(percent)) { error in
                 XCTAssertEqual(error as? FirmwareWriteBattery.CheckError, .tooLow(percent))
             }
         }
-        XCTAssertEqual(try FirmwareWriteBattery.checkedPercentage(31), 31)
-        XCTAssertEqual(try FirmwareWriteBattery.checkedPercentage(100), 100)
+        for percent in 11...100 {
+            XCTAssertEqual(try FirmwareWriteBattery.checkedPercentage(percent), percent)
+        }
     }
 
     func testUnverifiableBatteryPreventsWriting() {
@@ -21,9 +22,9 @@ final class FirmwareWriteBatteryTests: XCTestCase {
     }
 
     func testAcceptsStockBatteryReplyFormats() {
-        XCTAssertTrue(matchesReply(reply([30])))
-        XCTAssertEqual(FirmwareWriteBattery.percentage(from: reply([30])), 30)
-        XCTAssertEqual(FirmwareWriteBattery.percentage(from: reply([31, 0])), 31)
+        XCTAssertTrue(matchesReply(reply([10])))
+        XCTAssertEqual(FirmwareWriteBattery.percentage(from: reply([10])), 10)
+        XCTAssertEqual(FirmwareWriteBattery.percentage(from: reply([11, 0])), 11)
         XCTAssertEqual(FirmwareWriteBattery.percentage(from: reply([0])), 0)
     }
 

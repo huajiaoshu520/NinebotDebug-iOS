@@ -1,7 +1,7 @@
 import Foundation
 
 enum FirmwareWriteBattery {
-    static let cutoff = 30
+    static let cutoff = 10
     // The stock DIS exposes the vehicle battery percentage as the first byte of this field.
     static let register = 0xB5
 

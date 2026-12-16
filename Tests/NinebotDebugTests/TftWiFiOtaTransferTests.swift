@@ -477,20 +477,38 @@ final class TftWiFiOtaTransferTests: XCTestCase {
     }
 
     func testLowBatteryBeforeWiFiBeginDoesNotSendFirmwareFrames() async throws {
+        try await assertBatteryBlocksWiFiBegin(10, expected: .tooLow(10))
+    }
+
+    func testMissingBatteryBeforeWiFiBeginDoesNotSendFirmwareFrames() async throws {
+        try await assertBatteryBlocksWiFiBegin(nil, expected: .unavailable)
+    }
+
+    private func assertBatteryBlocksWiFiBegin(_ percent: Int?, expected: FirmwareWriteBattery.CheckError) async throws {
         let dash = TftMockDash()
         let pipe = PipeConnection(dash: dash)
         let events = TftWiFiOTAClient.Events(validateConnection: {
-            _ = try FirmwareWriteBattery.checkedPercentage(30)
+            _ = try FirmwareWriteBattery.checkedPercentage(percent)
         })
         do {
             try await TftWiFiOTAClient.transfer(firmware: Reference.firmware(count: 300), connection: pipe, events: events)
-            XCTFail("low battery must block the upgrade")
+            XCTFail("a low or unknown battery must block the upgrade")
         } catch {
-            XCTAssertEqual(error as? FirmwareWriteBattery.CheckError, .tooLow(30))
+            XCTAssertEqual(error as? FirmwareWriteBattery.CheckError, expected)
         }
         XCTAssertEqual(pipe.openedCount, 1)
         XCTAssertTrue(pipe.receivedFrames.isEmpty)
         XCTAssertTrue(pipe.closedByClient)
+    }
+
+    func testElevenPercentAllowsWiFiTransfer() async throws {
+        let dash = TftMockDash()
+        let firmware = Reference.firmware(count: 300)
+        let events = TftWiFiOTAClient.Events(validateConnection: {
+            _ = try FirmwareWriteBattery.checkedPercentage(11)
+        })
+        try await TftWiFiOTAClient.transfer(firmware: firmware, connection: PipeConnection(dash: dash), events: events)
+        assertDelivered(firmware, to: dash, "11% battery")
     }
 
     func testResetSendFailureDoesNotReportCompletion() async throws {
