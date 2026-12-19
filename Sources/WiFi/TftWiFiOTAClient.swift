@@ -28,8 +28,8 @@ struct TftWiFiOTAClient {
 
     struct Timing {
         var beginTimeout: TimeInterval = 8
-        /// Android 的 SO_TIMEOUT 约束单次读取。保留整批上限，避免无效数据一直续期。
-        var writeTimeout: TimeInterval = 10
+        /// WRITE 允许仪表用满整批的 20 秒应答时间。迟到的碎片不会重置整批期限。
+        var writeTimeout: TimeInterval = 20
         var writeWindowLimit: TimeInterval = 20
         var verifyTimeout: TimeInterval = 20
         /// 收到「重传」之后，等多久没有新的应答才算安静（车机对乱序的包会每包回一条重传请求）
@@ -97,7 +97,7 @@ struct TftWiFiOTAClient {
                 try Task.checkCancellation()
                 attempt += 1
                 onStage("仪表 TCP 暂未连通，准备重试（\(attempt)/\(maxAttempts)）：\(reason)")
-                try await Task.sleep(for: .milliseconds(400))
+                try await Task.sleep(nanoseconds: 400_000_000)
             }
         }
     }

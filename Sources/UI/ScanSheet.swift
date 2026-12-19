@@ -3,18 +3,23 @@ import SwiftUI
 struct ScanSheet: View {
     @ObservedObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    @State private var showUnnamed = false
+    @AppStorage("ninebot.scanUnfiltered") private var showUnnamed = false
     @State private var showNameAlert = false
+    @State private var showNameSheet = false
     @State private var nameDraft = ""
 
     var body: some View {
-        NavigationStack {
+        CompatNavigationStack {
             List {
                 Section {
                     Toggle("显示未命名的 BLE 设备", isOn: $showUnnamed)
                     Button {
                         nameDraft = model.nameOverride
-                        showNameAlert = true
+                        if #available(iOS 16.0, *) {
+                            showNameAlert = true
+                        } else {
+                            showNameSheet = true
+                        }
                     } label: {
                         HStack {
                             Text("手动广播名")
@@ -53,11 +58,11 @@ struct ScanSheet: View {
             .navigationTitle("选择车辆")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigationBarLeading) {
                     Button("重新扫描") { model.startScan(unfiltered: showUnnamed) }
                         .disabled(model.scanning)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button("关闭") { dismiss() }
                 }
             }
@@ -65,19 +70,51 @@ struct ScanSheet: View {
                 if model.hits.isEmpty { model.startScan() }
             }
             .alert("手动广播名", isPresented: $showNameAlert) {
-                TextField("例如 0WDAJ2436J0619", text: $nameDraft)
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
-                Button("使用") {
-                    model.nameOverride = nameDraft.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-                }
+                nameField
+                Button("使用", action: useName)
                 Button("清除", role: .destructive) { model.nameOverride = "" }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("广播里读不到 SN 时，在这里填车身铭牌上的 14/15 位序列号，连接后会用它派生密钥。")
+                nameHint
+            }
+            .sheet(isPresented: $showNameSheet) {
+                // iOS 15 的 SwiftUI 警告框不显示输入框。
+                CompatNavigationStack {
+                    Form {
+                        Section { nameField } footer: { nameHint }
+                        Button("清除", role: .destructive) {
+                            model.nameOverride = ""
+                            showNameSheet = false
+                        }
+                    }
+                    .navigationTitle("手动广播名")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("取消") { showNameSheet = false }
+                        }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("使用") { useName(); showNameSheet = false }
+                        }
+                    }
+                }
             }
         }
         .preferredColorScheme(model.appearance.colorScheme)
+    }
+
+    private var nameField: some View {
+        TextField("例如 0WDAJ2436J0619", text: $nameDraft)
+            .textInputAutocapitalization(.characters)
+            .autocorrectionDisabled()
+    }
+
+    private var nameHint: Text {
+        Text("广播里读不到 SN 时，在这里填车身铭牌上的 14/15 位序列号，连接后会用它派生密钥。")
+    }
+
+    private func useName() {
+        model.nameOverride = nameDraft.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
     }
 
     private var displayHits: [ScanHit] {
@@ -124,7 +161,7 @@ struct DisclaimerView: View {
     @State private var agreed = false
 
     var body: some View {
-        NavigationStack {
+        CompatNavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("固件写入免责声明")
@@ -144,10 +181,10 @@ struct DisclaimerView: View {
             .navigationTitle("免责声明")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigationBarLeading) {
                     Button("退出") { onCancel() }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button("进入应用") { onAccept() }.disabled(!agreed)
                 }
             }

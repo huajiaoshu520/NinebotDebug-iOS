@@ -21,7 +21,10 @@ final class TftWiFiOtaLoopbackTests: XCTestCase {
         private var connections: [NWConnection] = []
         private var streams: [ObjectIdentifier: RequestStream] = [:]
 
-        init() throws {
+        private let delayedAck: (packet: Int, seconds: TimeInterval)?
+
+        init(delayedAck: (packet: Int, seconds: TimeInterval)? = nil) throws {
+            self.delayedAck = delayedAck
             let parameters = NWParameters.tcp
             parameters.allowLocalEndpointReuse = true
             listener = try NWListener(using: parameters, on: .any)
@@ -95,9 +98,36 @@ final class TftWiFiOtaLoopbackTests: XCTestCase {
                 } else {
                     connection.send(content: payload, completion: .contentProcessed { _ in connection.cancel() })
                 }
+            } else if !payload.isEmpty, let delay = delayedAck,
+                      frame.u8(5) == TftWiFiOta.cmdIapWrite, dash.expectedIndex + 1 == delay.packet {
+                queue.asyncAfter(deadline: .now() + delay.seconds) {
+                    connection.send(content: payload, completion: .contentProcessed { _ in })
+                }
             } else if !payload.isEmpty {
                 connection.send(content: payload, completion: .contentProcessed { _ in })
             }
+        }
+    }
+
+    func testDelayedSecondWriteAckWithProductionTimeout() async throws {
+        // 第 256 包的应答晚于旧的 10 秒读取期限，仍应在原连接上完成。
+        let server = try DashServer(delayedAck: (packet: 256, seconds: 12))
+        let port = try await server.start()
+        defer { server.stop() }
+        let firmware = Reference.firmware(count: 300 * TftWiFiOta.packetSize)
+        let run = TransferRun()
+        let connection = NetworkTcpConnection(host: "127.0.0.1", port: Int(port))
+        let start = ProcessInfo.processInfo.systemUptime
+        try await TftWiFiOTAClient.transfer(firmware: firmware, connection: connection,
+                                            timing: .production, events: run.clientEvents)
+        XCTAssertGreaterThanOrEqual(ProcessInfo.processInfo.systemUptime - start, 12)
+        XCTAssertEqual(run.resendRounds, 0)
+        XCTAssertEqual(run.sentFrames.count, 300 + 3)
+        XCTAssertEqual(run.progress.last?.done, 300)
+        server.inspect { dash in
+            XCTAssertEqual(dash.beginCount, 1)
+            XCTAssertTrue(dash.verified)
+            XCTAssertEqual(dash.stream, firmware)
         }
     }
 

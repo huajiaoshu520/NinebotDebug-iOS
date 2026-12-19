@@ -25,9 +25,11 @@ Sources/
   UI/
     RootView.swift               主界面
     ScanSheet.swift              扫描列表 + 免责声明
-    Theme.swift                  深色主题组件
+    Compat.swift                 iOS 15 导航与共享界面适配
+    GlitchSplashView.swift       启动页
 Resources/
-  Firmware/*.fw                  DIS 固件，写入前还原并校验原始 BIN
+  Firmware/*.fw                  DIS 基础固件
+  Firmware/deltas.json           DIS 差异数据，按需还原后校验完整固件
   Firmware/*.bin                 TFT 原始加密固件，校验后按原始字节发送
   Assets.xcassets/AppIcon        1024 图标
 project.yml                      XcodeGen 工程描述
@@ -53,7 +55,7 @@ Token 权限：
 
 ## 构建
 
-本机需要 macOS + Xcode 15+（iOS 16 起支持）：
+本机需要 macOS + Xcode 15+（iOS 15 起支持）：
 
 ```bash
 brew install xcodegen
@@ -81,8 +83,7 @@ open NinebotDebug.xcodeproj
 免费 Apple ID 的限制：签名 7 天过期、最多 3 个自签 App、无法使用需要付费账号的 entitlement。
 TFT 的 Wi-Fi 写入先核对当前热点名称。Access WiFi Information 权限由签名提供，自动加入还需要 Hotspot Configuration。使用时请允许访问本地网络。
 自动加入失败时，在 iPhone「设置 → 无线局域网」连接页面显示的仪表热点，再回 App 点「已连接，检查热点」。
-若系统无法提供 Wi-Fi 名称，请核对设置中带勾的热点名称与 App 显示的完全一致，再点「我已在设置里核对热点，继续」。
-手动确认只用于这次操作。系统若报告另一个热点，操作会中止。手动确认时请仔细核对名称，误连另一台仪表可能将固件发给它。
+自动加入和手动加入都需要 iOS 返回与仪表完全一致的 Wi-Fi 名称。若读不到名称，请检查重签后的 Access WiFi Information 权限以及定位与精确位置授权。名称无法核实或不匹配时，App 会停止操作。
 
 打包命令（CI 里同样执行）：
 
@@ -122,13 +123,13 @@ TFT IAP、自定义固件导入、断点续传（TFT 协议返回 resumeIndex �
 
 写入任何固件前，App 会通过已认证的车辆蓝牙连接读取主电池电量。电量不高于 10% 或无法读取有效电量时，App 会弹窗并阻止写入。电池档位写入与恢复、诊断寄存器写入也使用这一门槛。
 
-TFT 写入默认通过 Wi-Fi。App 在蓝牙认证后读取仪表热点信息，通过 TCP 传输固件。可先在 TFT 区域只检查 TCP 连通性，这次检查的手动确认不能用于后续写入。
+TFT 写入默认通过 Wi-Fi。App 在蓝牙认证后读取仪表热点信息，通过 TCP 传输固件。可先在 TFT 区域单独检查 TCP 连通性。检查时不发送固件，写入时会重新核对热点。
 在 TFT 区域可以手动选择蓝牙。热点或 TCP 连接在写入开始前失败时，可在提示中选择「改用蓝牙」，并重新确认写入。
-Wi-Fi 写入时需保持 App 在前台、蓝牙在线且已认证。发送第一帧前会再核对认证车辆和热点状态。自动写入须由 iOS 确认热点。手动写入须对照热点名称并完成两次写入确认。
+Wi-Fi 写入时需保持 App 在前台、蓝牙在线且已认证。发送第一帧前会再核对认证车辆和热点状态。写入前需完成两次确认，iOS 必须能读取当前热点名称并匹配成功。
 仪表对乱序的包会连发重传请求，客户端在读完这批回执后再重发。手动运行 GitHub Actions 构建时会先跑模拟仪表测试。
 PR 作者曾用相同传输状态机的私有版本在 MMAX2 110P 上完成一次 Wi-Fi 写入。
 同一台 MMAX2 110P 随后用 Sideloadly 和免费 Apple ID 重签测试 Build 94。iOS 未提供当前 Wi-Fi 名称，写入在发送前停止。该车的原厂 TFT v2.5.15 还曾以 `status=11` 拒绝蓝牙写入。
-Build 96 的手动确认流程仍待实车验证。
+Build 113 已移除 Build 96 引入的热点名称不可读时手动放行的选项。
 [PR #7 实车记录](https://github.com/huajiaoshu520/NinebotDebug-iOS/pull/7) · [PR #9 复测记录](https://github.com/huajiaoshu520/NinebotDebug-iOS/pull/9) · [安卓版 Wi-Fi OTA 实现](https://github.com/EVWD1337/NinebotDebug/pull/90)
 
 ## 协议速查（与代码常量一致）
@@ -286,3 +287,12 @@ F2z 110 Max DIS v2401 的原厂和显示解锁包已加入校验和差异查看�
 
 - 常规版的车辆电量门槛从 30% 降至 10%。10% 及以下或读数无效时禁止写入，11% 起可通过电量检查。
 - DIS 和 TFT 固件、车型检查、二次确认和传输流程与 Build 107 一致。未做实车验证。请在电量充足、供电稳定时操作。
+
+## iOS 2.9.1（Build 113）
+
+- 同步 [Android v2.9.1](https://github.com/EVWD1337/NinebotDebug/releases/tag/v2.9.1) 和 [iOS v2.9.1.189](https://github.com/Jun28-CncU/NinebotDebug-iOS/releases/tag/v2.9.1.189)。最低系统版本调整为 iOS 15，更新启动页、扫描和日志分享，保留首页 GitHub 更新提醒。
+- 新增 VZ MIX DIS v3.2.7 和 MZ1 30 DIS v2.0.4，每款均含原厂和第三方版本。两款均需手动选型，请先核对车辆和板型。
+- MZMIX2024 的车辆设置菜单需要 DIS v601 v14 TFT R4 与 TFT v341 实用版 v19.4 配套。仅当写入前已确认表显修复开启，且同一车辆重新连接并认证时，才尝试恢复该设置。写入或恢复油门设置前需先读取当前值。
+- 39 份 DIS 中有 17 份按差异存储，加载时还原并校验。7 份 TFT 保留原始加密 BIN，包括 F2z 110 TFT v342 和两份 MMAX2 110P 参考包。
+- TFT 自动加入热点后，系统返回的名称匹配即连接 TCP，取消额外的 350 毫秒等待。发送前仍会复查。读不到名称或名称不符时停止。写入应答的单次读取和整批等待上限均为 20 秒。
+- 保留 10% 电量保护和写入二次确认。两份 MMAX2 110P TFT v2.5.17 参考包基于 M3 95C，限已认证的 1RDA 车辆。本版未做实车验证，无法确认兼容性时请勿写入。

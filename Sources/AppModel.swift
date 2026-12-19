@@ -71,11 +71,11 @@ struct TftHotspotRecovery: Identifiable {
     let hotspot: TftWiFiInfo
     let failureMessage: String
     let localNetworkDenied: Bool
-    let onContinue: (TftWiFiNetwork.HotspotVerification) -> Void
+    let onContinue: () -> Void
     let onUseBluetooth: (() -> Void)?
 
     init(hotspot: TftWiFiInfo, error: Error,
-         onContinue: @escaping (TftWiFiNetwork.HotspotVerification) -> Void, onUseBluetooth: (() -> Void)? = nil) {
+         onContinue: @escaping () -> Void, onUseBluetooth: (() -> Void)? = nil) {
         self.hotspot = hotspot
         failureMessage = error.localizedDescription
         if case .localNetworkDenied? = error as? TftWiFiOTAClient.ConnectionError {
@@ -86,13 +86,6 @@ struct TftHotspotRecovery: Identifiable {
         self.onContinue = onContinue
         self.onUseBluetooth = onUseBluetooth
     }
-}
-
-struct ManualTftHotspot {
-    let info: TftWiFiInfo
-    let verification: TftWiFiNetwork.HotspotVerification
-
-    var mode: TftWiFiNetwork.JoinMode { .manual(verification) }
 }
 
 @MainActor
@@ -161,6 +154,10 @@ final class AppModel: ObservableObject {
 
     // 操作
     @Published var busy = false
+    @Published private(set) var writingFirmware = false
+    private var verificationID = UUID()
+    private var selfTestID = UUID()
+    private static var passedSelfTest: ProtocolSelfTest.Result?
     @Published var stage = ""
     @Published var progress: Double = 0
     @Published var progressDetail = ""
@@ -235,7 +232,7 @@ final class AppModel: ObservableObject {
         client.onScanFinished = { [weak self] in
             guard let self else { return }
             self.scanning = false
-            if !self.hits.isEmpty { self.showScanSheet = true }
+            if self.connectedDeviceID == nil, !self.hits.isEmpty { self.showScanSheet = true }
         }
         client.onBluetoothState = { [weak self] state in
             self?.bluetoothState = state
@@ -252,7 +249,7 @@ final class AppModel: ObservableObject {
             profile = value
         }
         refreshSavedKeys()
-        Task { self.runSelfTest() }
+        runSelfTest()
     }
 
     // MARK: - 扫描与连接
@@ -262,8 +259,9 @@ final class AppModel: ObservableObject {
         showDisclaimer = false
     }
 
-    func startScan(unfiltered: Bool = false) {
+    func startScan(unfiltered: Bool? = nil) {
         guard !busy, !scanning else { return }
+        let unfiltered = unfiltered ?? UserDefaults.standard.bool(forKey: "ninebot.scanUnfiltered")
         scanning = true
         hits = []
         status = unfiltered ? "无过滤扫描中…" : "扫描中，请让车辆仪表保持通电…"
@@ -282,6 +280,7 @@ final class AppModel: ObservableObject {
             return
         }
         showScanSheet = false
+        guard connectedDeviceID != id else { return }
         resetConnection()
         connectedDeviceID = id
         deviceTitle = VehicleModelCatalog.displayName(lastDeviceName) ?? lastDeviceName
@@ -294,6 +293,7 @@ final class AppModel: ObservableObject {
     func connect(_ hit: ScanHit) {
         guard !busy else { return }
         showScanSheet = false
+        guard connectedDeviceID != hit.id else { return }
         resetConnection()
         connectedDeviceID = hit.id
         let override = nameOverride.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -355,9 +355,8 @@ final class AppModel: ObservableObject {
         connected = true
         hasSavedKey = connectedDeviceID.flatMap { keyStore.load(for: $0) } != nil
         deviceMeta = "\(identity.serial) · \(identity.savedKey ? "车辆已保存密钥" : "车辆未保存密钥")"
-        if let model = VehicleModelCatalog.displayName(identity.serial) {
-            deviceTitle = model
-        }
+        deviceTitle = VehicleModelCatalog.displayName(identity.serial)
+            ?? VehicleModelCatalog.scanLabel(identity.serial) ?? "未知车型"
         autoSelectProfile(for: identity.serial)
         appendLog("[ID] SN=\(identity.maskedSerial) savedKey=\(identity.savedKey) 认证参数长度 \(identity.authParameter.count)")
         status = identity.savedKey ? "已读取车辆身份，可使用已保存密钥登录" : "已读取车辆身份，需要临时配对"
@@ -386,7 +385,7 @@ final class AppModel: ObservableObject {
             if self?.canUseMzMixControls == true {
                 // 认证回调可能早于登录任务释放请求队列。
                 while self?.vehicleSession == session && self?.canRunMaintenance != true {
-                    do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+                    do { try await Task.sleep(nanoseconds: 150_000_000) } catch { return }
                 }
                 guard !Task.isCancelled, self?.vehicleSession == session else { return }
                 await self?.probeLighting(session)
@@ -394,7 +393,7 @@ final class AppModel: ObservableObject {
                 await self?.restoreDisplayIfSupported(session)
             }
             while !Task.isCancelled && self?.vehicleSession == session {
-                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
                 guard !Task.isCancelled, self?.vehicleSession == session else { return }
                 await self?.keepAlive(session)
             }
@@ -569,10 +568,23 @@ final class AppModel: ObservableObject {
         UserDefaults.standard.set(profile.rawValue, forKey: "ninebot.profile")
     }
 
-    func verifyProfile() {
+    func verifyProfile(force: Bool = false) {
         let profile = self.profile
         let assets = FirmwareCatalog.assets(for: profile)
-
+        let request = UUID()
+        verificationID = request
+        // 只缓存浏览结果。实际写入时仍由 loadData 校验完整固件。
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? ""
+        let build = info?["CFBundleVersion"] as? String ?? ""
+        let key = "ninebot.verified.\(profile.rawValue)"
+        let stamp = ([version, build] + assets.map { "\($0.fileName):\($0.size):\($0.sha256)" })
+            .joined(separator: "|")
+        if !force, !build.isEmpty, UserDefaults.standard.string(forKey: key) == stamp {
+            checks = Dictionary(assets.map { ($0.fileName, "OK") }, uniquingKeysWith: { first, _ in first })
+            return
+        }
+        UserDefaults.standard.removeObject(forKey: key)
         checks = [:]
         for asset in assets { checks[asset.fileName] = "校验中…" }
         Task {
@@ -588,8 +600,11 @@ final class AppModel: ObservableObject {
                 }
                 return output
             }.value
-            guard self.profile == profile else { return }
+            guard self.profile == profile, self.verificationID == request else { return }
             self.checks = results
+            if !results.isEmpty, results.values.allSatisfy({ $0 == "OK" }) {
+                UserDefaults.standard.set(stamp, forKey: key)
+            }
         }
     }
 
@@ -597,14 +612,14 @@ final class AppModel: ObservableObject {
         checkTftWiFiConnection(generation: connectionGeneration, manualHotspot: nil)
     }
 
-    private func checkTftWiFiConnection(generation: UUID, manualHotspot: ManualTftHotspot?) {
+    private func checkTftWiFiConnection(generation: UUID, manualHotspot: TftWiFiInfo?) {
         guard connected, authenticated, connectionGeneration == generation, !busy, !extraBusy, !throttleBusy else { return }
         extraBusy = true
         status = "正在检查 TFT Wi-Fi 连接…"
         appendLog("[TFT Wi-Fi] 开始检查 TCP 连接")
         Task { [self] in
             defer { extraBusy = false }
-            var recoveryHotspot = manualHotspot?.info
+            var recoveryHotspot = manualHotspot
             let log: (String) -> Void = { [weak self] text in
                 Task { @MainActor in
                     guard let self, self.connectionGeneration == generation else { return }
@@ -613,9 +628,9 @@ final class AppModel: ObservableObject {
             }
             do {
                 let hotspot: TftWiFiInfo
-                let mode = manualHotspot?.mode ?? .automatic
+                let mode: TftWiFiNetwork.JoinMode = manualHotspot == nil ? .automatic : .manual
                 if let manualHotspot {
-                    hotspot = manualHotspot.info
+                    hotspot = manualHotspot
                 } else {
                     hotspot = try await client.readTftWiFiInfo(onStage: log)
                     recoveryHotspot = hotspot
@@ -626,7 +641,7 @@ final class AppModel: ObservableObject {
                         throw BLEError.message("蓝牙连接已改变，请重新认证后再检查")
                     }
                     try await TftWiFiOTAClient().testConnection(host: hotspot.host, onStage: log)
-                    try await TftWiFiNetwork.verifyCurrentHotspot(hotspot, allowing: mode.verification)
+                    try await TftWiFiNetwork.verifyCurrentHotspot(hotspot)
                 }
                 guard connected, authenticated, connectionGeneration == generation else { return }
                 status = "TFT Wi-Fi TCP 已连通。未发送固件。"
@@ -637,11 +652,10 @@ final class AppModel: ObservableObject {
                 status = error.localizedDescription
                 appendLog("[TFT Wi-Fi] 检查失败：\(status)")
                 if let hotspot = recoveryHotspot {
-                    tftHotspotRecovery = TftHotspotRecovery(hotspot: hotspot, error: error, onContinue: { [weak self] verification in
+                    tftHotspotRecovery = TftHotspotRecovery(hotspot: hotspot, error: error, onContinue: { [weak self] in
                         guard let self else { return }
                         self.tftHotspotRecovery = nil
-                        self.checkTftWiFiConnection(generation: generation,
-                                                    manualHotspot: ManualTftHotspot(info: hotspot, verification: verification))
+                        self.checkTftWiFiConnection(generation: generation, manualHotspot: hotspot)
                     })
                 } else {
                     alert = AlertState(title: "TFT Wi-Fi 检查失败", message: status)
@@ -650,7 +664,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func requestWrite(_ kind: WriteKind, transport: TftWriteTransport? = nil, manualHotspot: ManualTftHotspot? = nil) {
+    func requestWrite(_ kind: WriteKind, transport: TftWriteTransport? = nil, manualHotspot: TftWiFiInfo? = nil) {
         guard validateWrite(kind) else { return }
         writeRequestID = UUID()
         let selection = writeSelection(for: kind)
@@ -658,17 +672,9 @@ final class AppModel: ObservableObject {
         let request = kind.describe(profile: selection.profile,
                                     customDIS: customDIS,
                                     customTFT: customTFT)
-        let transportInstructions: String
-        let manualConfirmation: String
-        if let manualHotspot, manualHotspot.verification == .userConfirmedSSID {
-            manualConfirmation = "\n\n系统无法核对热点。请再次确认设置中的已连接热点为「\(manualHotspot.info.ssid)」。"
-            transportInstructions = manualConfirmation
-        } else {
-            manualConfirmation = ""
-            transportInstructions = manualHotspot == nil
-                ? (tftTransport.map { "\n\n\($0.instructions)" } ?? "")
-                : "\n\n将核对已手动加入的仪表热点，再通过 Wi-Fi 写入。"
-        }
+        let transportInstructions = manualHotspot == nil
+            ? (tftTransport.map { "\n\n\($0.instructions)" } ?? "")
+            : "\n\n将由 iOS 核对已连接的仪表热点，再通过 Wi-Fi 写入。"
         let isCustom = kind == .customDIS || kind == .customTFT
         let warning = isCustom ? nil : firmwareProfileWarning
         let targetInstructions: String
@@ -692,7 +698,7 @@ final class AppModel: ObservableObject {
                           self.validateWrite(kind) else { return }
                     self.confirm = ConfirmState(
                         title: "二次确认",
-                        message: "\(request.title)\n\n\(targetInstructions) 写入时保持车辆供电。写错板型或断电可能导致仪表无法启动。\(manualConfirmation)",
+                        message: "\(request.title)\n\n\(targetInstructions) 写入时保持车辆供电。写错板型或断电可能导致仪表无法启动。",
                         confirmLabel: tftTransport.map { "通过 \($0.rawValue) 写入" } ?? "确认写入",
                         destructive: true,
                         onConfirm: { [weak self] in
@@ -817,7 +823,7 @@ final class AppModel: ObservableObject {
     }
 
     private func executeWrite(
-        _ kind: WriteKind, selection: WriteSelection, tftTransport: TftWriteTransport?, manualHotspot: ManualTftHotspot?
+        _ kind: WriteKind, selection: WriteSelection, tftTransport: TftWriteTransport?, manualHotspot: TftWiFiInfo?
     ) {
         guard authenticated, writeSelection(for: kind) == selection else {
             alert = AlertState(title: "车辆或固件方案已改变", message: "请重新确认要写入的固件。")
@@ -825,6 +831,7 @@ final class AppModel: ObservableObject {
         }
         guard validateWrite(kind), let writeSession = vehicleSession else { return }
         busy = true
+        writingFirmware = true
         progress = 0
         otaStartedAt = Date()
         otaLastAt = nil
@@ -836,6 +843,7 @@ final class AppModel: ObservableObject {
             UIApplication.shared.isIdleTimerDisabled = true
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             defer {
+                writingFirmware = false
                 busy = false
                 UIApplication.shared.isIdleTimerDisabled = false
             }
@@ -843,6 +851,16 @@ final class AppModel: ObservableObject {
             var recoveryHotspot: TftWiFiInfo?
             do {
                 let connection = try await checkFirmwareWriteBattery(kind, selection: selection)
+                // 仅恢复刷写前确认开启的设置。状态未知时不代替用户开启。
+                var restoreDisplay = false
+                if canUseMzMixControls {
+                    let reply = try? await client.sendDiagnostic(DisplayCap.readRequest(), session: writeSession,
+                                                                  timeout: 2, matches: DisplayCap.isReply)
+                    restoreDisplay = reply.flatMap { try? DisplayCap.enabled(from: $0) } == true
+                    guard vehicleSession == writeSession, writeSelection(for: kind) == selection else {
+                        throw BLEError.message("车辆或固件方案已改变，请重新确认后再写入")
+                    }
+                }
                 stage = "准备固件…"
                 progressDetail = "固件已校验，准备写入 · 剩余时间计算中"
                 let route = tftTransport.map { "（\($0.rawValue)）" } ?? ""
@@ -860,14 +878,14 @@ final class AppModel: ObservableObject {
                 appendLog("[FW] \(kind.logTitle) size=\(firmware.count) sha256=\(hash.prefix(16))…")
                 let onStage: (String) -> Void = { [weak self] text in
                     Task { @MainActor in
-                        guard let self, self.busy else { return }
+                        guard let self, self.writingFirmware else { return }
                         if self.stage != text { self.stage = text }
                         self.appendLog("[OTA] \(text)")
                     }
                 }
                 let onProgress: (Int, Int, Int) -> Void = { [weak self] percent, index, total in
                     Task { @MainActor in
-                        guard let self, self.busy else { return }
+                        guard let self, self.writingFirmware else { return }
                         let nextProgress = Double(percent) / 100
                         if self.progress != nextProgress { self.progress = nextProgress }
                         self.updateOTAETA(packetIndex: index, packetCount: total, percent: percent)
@@ -877,9 +895,9 @@ final class AppModel: ObservableObject {
                 case .wifi:
                     wifiPreparing = true
                     let hotspot: TftWiFiInfo
-                    let mode = manualHotspot?.mode ?? .automatic
+                    let mode: TftWiFiNetwork.JoinMode = manualHotspot == nil ? .automatic : .manual
                     if let manualHotspot {
-                        hotspot = manualHotspot.info
+                        hotspot = manualHotspot
                     } else {
                         hotspot = try await client.readTftWiFiInfo(onStage: onStage)
                     }
@@ -894,7 +912,7 @@ final class AppModel: ObservableObject {
                         try await TftWiFiOTAClient().write(
                             firmware: firmware, host: hotspot.host,
                             validateConnection: {
-                                try await TftWiFiNetwork.verifyCurrentHotspot(hotspot, allowing: mode.verification)
+                                try await TftWiFiNetwork.verifyCurrentHotspot(hotspot)
                                 try await self.checkFirmwareWriteBattery(kind, selection: selection, expectedConnection: connection)
                             },
                             onBegin: { wifiPreparing = false }, onStage: onStage, onProgress: onProgress
@@ -909,6 +927,8 @@ final class AppModel: ObservableObject {
                 }
                 mz3SpeedDisplay = nil
                 displayCapEnabled = nil
+                throttleLoaded = false
+                throttleInputs = nil
                 lightingLoaded = false
                 lightingBaseline = nil
                 lighting = LightingProtocol.defaults
@@ -919,8 +939,8 @@ final class AppModel: ObservableObject {
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 status = "已发送重启请求，等待仪表重启。当前固件版本待核对。"
                 appendLog("===== 传输及校验完成，已发送重启请求 =====")
-                if displayRestore.schedule(after: writeSession) {
-                    appendLog("[F7] 同一辆 MZMIX2024 重连并认证后将自动开启表显修复")
+                if displayRestore.schedule(after: writeSession, wasEnabled: restoreDisplay) {
+                    appendLog("[F7] 刷写前表显修复已开启，同车重连并认证后将恢复")
                 }
             } catch let batteryError as FirmwareWriteBattery.CheckError {
                 stage = "已阻止写入"
@@ -950,9 +970,8 @@ final class AppModel: ObservableObject {
         if let hotspot {
             tftHotspotRecovery = TftHotspotRecovery(
                 hotspot: hotspot, error: error,
-                onContinue: { [weak self] verification in
-                    self?.confirmTftRetry(kind, selection: selection, transport: .wifi,
-                                          manualHotspot: ManualTftHotspot(info: hotspot, verification: verification))
+                onContinue: { [weak self] in
+                    self?.confirmTftRetry(kind, selection: selection, transport: .wifi, manualHotspot: hotspot)
                 },
                 onUseBluetooth: useBluetooth
             )
@@ -963,7 +982,7 @@ final class AppModel: ObservableObject {
     }
 
     private func confirmTftRetry(
-        _ kind: WriteKind, selection: WriteSelection, transport: TftWriteTransport, manualHotspot: ManualTftHotspot? = nil
+        _ kind: WriteKind, selection: WriteSelection, transport: TftWriteTransport, manualHotspot: TftWiFiInfo? = nil
     ) {
         tftHotspotRecovery = nil
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
@@ -1040,13 +1059,24 @@ final class AppModel: ObservableObject {
 
     // MARK: - 自检
 
-    func runSelfTest() {
+    func runSelfTest(force: Bool = false) {
+        // 每次冷启动实测，进程内重复创建视图时才复用成功结果。
+        let request = UUID()
+        selfTestID = request
+        if !force, let cached = Self.passedSelfTest {
+            selfTestLines = cached.lines
+            selfTestOK = true
+            return
+        }
+        Self.passedSelfTest = nil
         selfTestLines = ["正在运行…"]
         selfTestOK = nil
         Task {
             let result = await Task.detached(priority: .userInitiated) {
                 ProtocolSelfTest.run()
             }.value
+            guard selfTestID == request else { return }
+            if result.passed { Self.passedSelfTest = result }
             selfTestLines = result.lines
             selfTestOK = result.passed
             appendLog("[SELFTEST] \(result.passed ? "PASS" : "FAIL") · " + result.lines.joined(separator: " | "))
@@ -1074,6 +1104,10 @@ final class AppModel: ObservableObject {
 
     func writeThrottle() {
         guard canUseMzMixControls, isOperationIdle else { return }
+        guard throttleLoaded else {
+            alert = AlertState(title: "请先读取油门设置", message: "读取当前阈值和校准值后，再写入或恢复默认设置。")
+            return
+        }
         if throttle.enabled && throttle.thresholdPercent >= 100 {
             alert = AlertState(title: "阈值 100% 不会触发",
                                message: "固件判断的是 raw*100 > 阈值*峰值，阈值 100% 时永远不成立。建议设 30–80%。")
@@ -1101,6 +1135,10 @@ final class AppModel: ObservableObject {
 
     func resetThrottle() {
         guard canUseMzMixControls, isOperationIdle else { return }
+        guard throttleLoaded else {
+            alert = AlertState(title: "请先读取油门设置", message: "读取当前阈值和校准值后，再写入或恢复默认设置。")
+            return
+        }
         throttleBusy = true
         Task {
             defer { throttleBusy = false }
@@ -1304,7 +1342,7 @@ final class AppModel: ObservableObject {
                     if failures == 1 { self?.appendLog("[POWER] \(error.localizedDescription)") }
                 }
                 let delay = failures == 0 ? 500 : failures * 1000
-                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                do { try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000) } catch { return }
             }
         }
     }
@@ -1352,14 +1390,20 @@ final class AppModel: ObservableObject {
     }
 
     func writePowerPeak() {
-        guard let settings = powerPeak?.settings else { return }
+        guard let settings = powerPeak?.settings else {
+            alert = AlertState(title: "请先读取功率峰值", message: "读取当前设置后再修改阈值和灯效。")
+            return
+        }
         runExtra("写入功率峰值设置") {
             self.powerPeak = try await self.client.writePowerPeak(settings)
         }
     }
 
     func clearPowerPeak() {
-        runExtra("清除功率峰值") { self.powerPeak = try await self.client.clearPowerPeak() }
+        runExtra("清除功率峰值") {
+            self.powerPeak = try await self.client.clearPowerPeak()
+            self.alert = AlertState(title: "峰值已清零", message: "车机会在后续骑行时重新记录功率峰值。")
+        }
     }
 
     var powerPeakSettings: PowerPeak.Settings {
@@ -1570,8 +1614,8 @@ enum WriteKind: CaseIterable {
         case .lightingFirmware: return "灯效固件 v7"
         case .lightingFirmwareV12: return "灯效固件 v12"
         case .lightingFirmwareV13: return "灯效固件 v13"
-        case .lightingFirmwareV14: return "灯效固件 v14"
-        case .mzMixPowerPanel: return "TFT 功率面板 v17"
+        case .lightingFirmwareV14: return "DIS 菜单配套固件 v14 TFT R4"
+        case .mzMixPowerPanel: return "TFT 实用版 v19.4"
         case .mz3SpeedToggleFirmware: return "MZ3 可控速度显示 DIS"
         case .mz3TftEgg: return "MZ3 TFT 彩蛋版"
         case .mmax2TftReference: return FirmwareCatalog.mmax2TftReference.label
@@ -1649,11 +1693,11 @@ enum WriteKind: CaseIterable {
         case .lightingFirmwareV14:
             let asset = FirmwareCatalog.lightingFirmwareV14
             return Description(title: asset.label,
-                               message: "\(asset.fileName)\n\n仅适用于 MZMIX2024（0WDA）的 DIS v601。上游新增仪表灯效设置，固件由老杨不喝汤提供。iOS 实车刷写待验证。")
+                               message: "\(asset.fileName)\n\n仅适用于 MZMIX2024（0WDA）的 DIS v601。DIS v14 TFT R4 需配套 TFT v341 实用版 v19.4，车辆设置菜单才能正常通信。iOS 实车刷写待验证。")
         case .mzMixPowerPanel:
             let asset = FirmwareCatalog.mzMixPowerPanel
             return Description(title: asset.label,
-                               message: "\(asset.fileName)\n\n请确认车辆为 MZMIX2024（0WDA），TFT 型号为 Z019CYX25E8C8297，原厂固件为 v341。面板显示电压、电流和功率，实车通信及测量精度待验证。")
+                               message: "\(asset.fileName)\n\n请确认车辆为 MZMIX2024（0WDA），TFT 型号为 Z019CYX25E8C8297，原厂固件为 v341。TFT 实用版 v19.4 需配套 DIS v14 TFT R4，车辆设置菜单才能正常通信。实车兼容性待验证。")
         case .disRescue:
             let asset = FirmwareCatalog.rescue(for: profile) ?? FirmwareCatalog.f2zRescue
             return Description(

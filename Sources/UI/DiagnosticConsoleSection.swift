@@ -7,11 +7,16 @@ struct DiagnosticConsoleSection: View {
     @State private var index = "00"
 
     var body: some View {
-        Section {
+        Group {
             DisclosureGroup("调试台") {
                 Group {
-                    TextField("完整十六进制帧", text: $hex, axis: .vertical)
-                        .font(.callout.monospaced()).lineLimit(1...4)
+                    if #available(iOS 16.0, *) {
+                        TextField("完整十六进制帧", text: $hex, axis: .vertical)
+                            .font(.callout.monospaced()).lineLimit(1...4)
+                    } else {
+                        TextField("完整十六进制帧", text: $hex)
+                            .font(.callout.monospaced())
+                    }
                     Button("发送") { send { try DiagnosticFrame(hex: hex) } }
                         .disabled(hex.isEmpty)
                     Picker("模块", selection: $module) {

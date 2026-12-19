@@ -11,8 +11,8 @@ struct VehicleSession: Hashable {
 struct DisplayRestore {
     private var pending: VehicleSession?
 
-    mutating func schedule(after session: VehicleSession) -> Bool {
-        pending = session.serial.hasPrefix("0WDA") ? session : nil
+    mutating func schedule(after session: VehicleSession, wasEnabled: Bool) -> Bool {
+        pending = wasEnabled && session.serial.hasPrefix("0WDA") ? session : nil
         return pending != nil
     }
 

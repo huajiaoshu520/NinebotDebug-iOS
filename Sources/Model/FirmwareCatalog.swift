@@ -15,6 +15,8 @@ enum FirmwareProfile: String, CaseIterable, Identifiable {
     case f2z110max = "F2z 110 Max"
     case nzmix = "NZMIX"
     case f90m = "F90M / 老款 FZMix"
+    case vzmix = "VZ MIX"
+    case mz1_30 = "MZ1 30"
 
     var id: String { rawValue }
 
@@ -39,6 +41,8 @@ enum FirmwareProfile: String, CaseIterable, Identifiable {
         case .f2z110max: return "F2z 110 Max v2401"
         case .nzmix: return "NZMIX DIS V1.3.14"
         case .f90m: return "F90M DIS v2.5.11"
+        case .vzmix: return "VZ MIX DIS v3.2.7"
+        case .mz1_30: return "MZ1 30 DIS v2.0.4"
         }
     }
 
@@ -47,6 +51,8 @@ enum FirmwareProfile: String, CaseIterable, Identifiable {
         case .mzmax2025: return "写入 DIS 候选显示固件"
         case .nzmix: return "写入 DIS 显示固件 V1.3.14"
         case .f90m: return "写入 DIS 速度固件 v2.5.11"
+        case .vzmix: return "写入 DIS 解速固件 v3.2.7"
+        case .mz1_30: return "写入 DIS 解速 + KW 固件 v2.0.4"
         default: return "写入显示解锁"
         }
     }
@@ -61,6 +67,8 @@ enum FirmwareProfile: String, CaseIterable, Identifiable {
             return "NZMIX 原厂包、Zeus 显示固件和第三方紫色爆闪固件均由用户提供。请核对 DIS 型号与版本，实车兼容性待验证。"
         case .f90m:
             return "原厂包和第三方速度固件均为 DIS v2.5.11。请核对仪表板型号，尚未验证 FZ110 的兼容性。"
+        case .vzmix, .mz1_30:
+            return "\(subtitle) 的原厂恢复包和修改包均由第三方用户上传。请手动核对车型、仪表板型号和版本，实车兼容性待验证。"
         default:
             return nil
         }
@@ -197,20 +205,48 @@ enum FirmwareCatalog {
     )
 
     static let lightingFirmwareV14 = FirmwareAsset(
-        fileName: "DIS_v601_v4_Lighting_BLE_v14_Settings_blueEncrypt.bin",
-        sha256: "17aa57aea3f6c1460d5287d249ea969ec3fc9bc8e2cbdb861e5659959077669a",
-        storage: .plainDIS(sha256: "d62ea68701a012125b6f03f5edaeef170e57e79bd8ccb4d0f8e75f983c165432"),
-        size: 392_968, label: "灯效固件 v14（DIS v601，老杨不喝汤提供）", thirdParty: true
+        fileName: "DIS_v601_v4_Lighting_BLE_v14_Settings_TFT_R4_blueEncrypt.bin",
+        sha256: "77c36de59ecd2dcea6e660bf70fddbd4611982922536879fa5ba96feeff4fd5c",
+        storage: .plainDIS(sha256: "4a15bcbc9deaf585941c1e9549d778d81f8f53532e4b2418e7539b7cd3e01fce"),
+        size: 392_968, label: "DIS 菜单配套固件 v14 TFT R4（DIS v601）", thirdParty: false
     )
 
     static let mzMixPowerPanel = FirmwareAsset(
-        fileName: "TFT_Z019CYX25E8C8297_v341_power_panel_v17_blueEncrypt.bin",
-        sha256: "5d0d1864988425474c3e712601915f7e7b07e0c43cdfce8267c58a31862a8310",
+        fileName: "TFT_Z019CYX25E8C8297_v341_practical_v19_4_blueEncrypt.bin",
+        sha256: "f18b363b4e31bec5e6acc3a830b90d7d8941900da47ac7914f30b1b695bedd76",
         storage: .encryptedTFT,
-        size: 1_796_400, label: "TFT 功率面板 v17（基于 v341）", thirdParty: false
+        size: 1_812_784, label: "TFT v341 实用版 v19.4（配套 DIS v14 TFT R4）", thirdParty: false
     )
 
     // MARK: 其它车型
+
+    static let vzmixStock = FirmwareAsset(
+        fileName: "VZMIX_DIS_v3_2_7_stock.bin",
+        sha256: "c6fec3c61b19a26b4b8e0c13e858a9d1d9ef21780ac816309944a8869b08734c",
+        storage: .plainDIS(sha256: "56dd6c62915eed07c48b383f52828cd0fd08e08f1f0f685c915030119f0f7c21"),
+        size: 99_888, label: "VZ MIX DIS v3.2.7 原厂（第三方用户上传）", thirdParty: true
+    )
+
+    static let vzmixSpeed = FirmwareAsset(
+        fileName: "VZMIX_DIS_v3_2_7_speed.bin",
+        sha256: "99d1da481d9b840d6dc93832f6f8b0e861500fe8c97161cdbf709e387fe23e62",
+        storage: .plainDIS(sha256: "0a1b2aef6f24b754146feed166e5f90370ae55e8e5b7c3c21f65821f90f3d03e"),
+        size: 99_888, label: "VZ MIX DIS v3.2.7 解速（第三方用户上传）", thirdParty: true
+    )
+
+    static let mz1Stock = FirmwareAsset(
+        fileName: "MZ1_30_DIS_v2_0_4_stock.bin",
+        sha256: "01f9ae9a0d97ad2ec249cd91a7e3d6f72966a82d85221165a961a26fa35de80b",
+        storage: .plainDIS(sha256: "f834fb5624927b3e6ae8706d778dd9c277c29c097834a53d31f98f5e672e43ba"),
+        size: 367_104, label: "MZ1 30 DIS v2.0.4 原厂（第三方用户上传）", thirdParty: true
+    )
+
+    static let mz1Speed = FirmwareAsset(
+        fileName: "MZ1_30_DIS_v2_0_4_speed_kw.bin",
+        sha256: "af40988b50df9ca53ca9f7d3587661e673ca4394d25ab6a44b678f5dbd1028d5",
+        storage: .plainDIS(sha256: "eb8485047b1eb2c1b2c0fb96fc32a0b2b2d30f60e96aeedc968eb95af82f02de"),
+        size: 367_104, label: "MZ1 30 DIS v2.0.4 解速 + KW（第三方用户上传）", thirdParty: true
+    )
 
     static let mz3Original = FirmwareAsset(
         fileName: "MZ3_30_original.bin",
@@ -428,6 +464,8 @@ enum FirmwareCatalog {
         case .f2z110max: return f2zMaxStock
         case .nzmix: return nzmixStock
         case .f90m: return f90mStock
+        case .vzmix: return vzmixStock
+        case .mz1_30: return mz1Stock
         }
     }
 
@@ -446,6 +484,8 @@ enum FirmwareCatalog {
         case .f2z110max: return f2zMaxSpeed
         case .nzmix: return nzmixDisplay
         case .f90m: return f90mSpeed
+        case .vzmix: return vzmixSpeed
+        case .mz1_30: return mz1Speed
         }
     }
 
@@ -542,6 +582,15 @@ enum FirmwareCatalog {
     }
 
     static func readBundled(_ fileName: String) -> Data? {
+        if let direct = readFile(fileName) { return direct }
+        // 仅清单内的 DIS 可从增量还原。TFT 必须直接读取原始 BIN。
+        guard fileName.hasSuffix(".fw"),
+              let asset = knownDISAssets.first(where: { $0.bundledFileName == fileName }),
+              case .plainDIS = asset.storage else { return nil }
+        return FirmwareDeltas.rebuild(fileName, expectedSize: asset.size - 4, readBase: readFile)
+    }
+
+    private static func readFile(_ fileName: String) -> Data? {
         let base = (fileName as NSString).deletingPathExtension
         let ext = (fileName as NSString).pathExtension
         let candidates: [URL?] = [

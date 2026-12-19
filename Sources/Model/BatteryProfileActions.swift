@@ -107,12 +107,12 @@ extension AppModel {
         batteryProfile.activity = "正在回读电池档位…"
         let readback: BfgProfile
         do {
-            try await Task.sleep(for: .milliseconds(150))
+            try await Task.sleep(nanoseconds: 150_000_000)
             var observed = try await fetchBatteryProfile(session, connection: connection)
             // 慢速计量模块可能延迟应用设置，等待读回新值期间绝不重发写入。
             for delay in [500, 1750] {
                 guard observed == actual, observed != target else { break }
-                try await Task.sleep(for: .milliseconds(delay))
+                try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000)
                 observed = try await fetchBatteryProfile(session, connection: connection)
             }
             readback = observed

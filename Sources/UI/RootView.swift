@@ -17,6 +17,8 @@ struct RootView: View {
     @State private var firmwareImportTarget: FirmwareImportTarget?
     @State private var readingFirmware: FirmwareImportTarget?
     @State private var firmwareImportError: (target: FirmwareImportTarget, message: String)?
+    @State private var showLightBar = false
+    @State private var showThrottle = false
     @State private var showPowerDiagnostic = false
     @State private var showPowerPeak = false
 
@@ -25,7 +27,7 @@ struct RootView: View {
         build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
     )
     var body: some View {
-        NavigationStack {
+        CompatNavigationStack {
             Form {
                 if !model.busy, let update = availableUpdate, update.tagName != dismissedRelease,
                    let version = AppVersion(tag: update.tagName), let url = update.releaseURL {
@@ -34,26 +36,26 @@ struct RootView: View {
                 connectionSection
                 authSection
                 writeSection
-                tftSection
-                if model.profile == .mz3_30 {
-                    mz3Section
-                        .disabled(!model.canUseMz3Display)
-                }
-                lightSection
-                if model.profile == .mzmix2024 {
-                    throttleLightSection
-                        .disabled(!model.canUseMzMixControls)
-                    extraSection
-                        .disabled(!model.canUseMzMixControls)
-                }
                 if !model.stage.isEmpty {
                     progressSection
                 }
-                BatteryProfileSection(model: model)
-                DiagnosticConsoleSection(model: model)
-                    .id(model.vehicleSession)
                 logSection
                 aboutSection
+            }
+            .disabled(model.writingFirmware)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if model.writingFirmware {
+                    HStack {
+                        ProgressView().scaleEffect(0.8)
+                        Text("正在写入固件，请保持 App 在前台")
+                        Spacer()
+                        Text("\(Int(model.progress * 100))%").monospacedDigit()
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .padding(.horizontal)
+                    .padding(.vertical, 10)
+                    .background(.ultraThinMaterial)
+                }
             }
             .navigationTitle("No.9调试")
             .alert(item: $model.alert) { state in
@@ -65,7 +67,11 @@ struct RootView: View {
                 return Alert(title: Text(state.title), message: Text(state.message), dismissButton: .default(Text("好")))
             }
             .onAppear { model.verifyProfile() }
-            .onChange(of: model.profile) { _ in model.verifyProfile() }
+            .onChange(of: model.profile) { _ in
+                collapseControls()
+                model.verifyProfile()
+            }
+            .onChange(of: model.vehicleSession) { _ in collapseControls() }
             .onChange(of: scenePhase) { phase in
                 if phase == .background { model.stopPowerPolling() }
             }
@@ -116,6 +122,13 @@ struct RootView: View {
                 }
             }
         }
+    }
+
+    private func collapseControls() {
+        showLightBar = false
+        showThrottle = false
+        showPowerPeak = false
+        showPowerDiagnostic = false
     }
 
     private func updateBanner(_ update: ReleaseUpdate, version: AppVersion, url: URL) -> some View {
@@ -179,11 +192,11 @@ struct RootView: View {
     private var connectionSection: some View {
         Section {
             if model.connected {
-                LabeledContent("车辆", value: model.deviceTitle)
+                LabeledRow("车辆", value: model.deviceTitle)
                 if let serial = model.identity?.serial {
-                    LabeledContent("序列号", value: serial)
+                    LabeledRow("序列号", value: serial)
                 }
-                LabeledContent("状态") {
+                LabeledRow("状态") {
                     Text(model.status)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -196,7 +209,7 @@ struct RootView: View {
                 }
                 .disabled(model.busy)
             } else {
-                LabeledContent("状态") {
+                LabeledRow("状态") {
                     Text(model.status)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -260,7 +273,7 @@ struct RootView: View {
                     Text("连接车辆后可认证").foregroundStyle(.secondary)
                 }
             } else if model.authenticated {
-                LabeledContent("状态") {
+                LabeledRow("状态") {
                     Text("已认证").foregroundStyle(.green)
                 }
                 Button {
@@ -282,8 +295,8 @@ struct RootView: View {
                     .disabled(model.busy)
                 }
             } else {
-                LabeledContent("车端密钥", value: model.identity?.savedKey == true ? "已保存" : "未保存")
-                LabeledContent("本机密钥", value: model.hasSavedKey ? "Keychain" : "无")
+                LabeledRow("车端密钥", value: model.identity?.savedKey == true ? "已保存" : "未保存")
+                LabeledRow("本机密钥", value: model.hasSavedKey ? "Keychain" : "无")
 
                 Button {
                     model.pair()
@@ -414,7 +427,7 @@ struct RootView: View {
                 }
             }
             Button {
-                model.verifyProfile()
+                model.verifyProfile(force: true)
             } label: {
                 Label {
                     Text("重新校验内置固件")
@@ -430,7 +443,7 @@ struct RootView: View {
 
             if model.authenticated {
                 if let stock = FirmwareCatalog.stock(for: model.profile), case .plainDIS = stock.storage {
-                    firmwareButton(.disStock, "恢复原厂固件", stock.fileName, symbol: "arrow.down.doc")
+                    firmwareButton(.disStock, "恢复原厂固件", stock.thirdParty ? stock.label : stock.fileName, symbol: "arrow.down.doc")
                 }
 
                 if let speed = FirmwareCatalog.speed(for: model.profile) {
@@ -445,7 +458,7 @@ struct RootView: View {
                 }
 
                 if model.profile == .mzmix2024 {
-                    firmwareButton(.lightingFirmwareV14, "写入灯效固件 v14", "DIS v601 · 新增灯效设置", symbol: "lightbulb.led")
+                    firmwareButton(.lightingFirmwareV14, "写入 DIS 菜单配套固件 v14 TFT R4", "DIS v601 · 需配套 TFT 实用版 v19.4", symbol: "lightbulb.led")
 
                     firmwareButton(.lightingFirmwareV13, "写入灯效固件 v13", "DIS v601 · 单色功率触发颜色修复", symbol: "lightbulb.led")
 
@@ -484,6 +497,11 @@ struct RootView: View {
             }
 
             firmwareImportButton(for: .dis)
+            if model.authenticated {
+                vehicleWriteRows
+            } else {
+                firmwareImportButton(for: .tft)
+            }
 
             NavigationLink {
                 FirmwareHashView(model: model)
@@ -505,7 +523,7 @@ struct RootView: View {
                 }
             }
         } header: {
-            stepHeader(3, "写入 · DIS 0x01", done: false, current: model.authenticated)
+            stepHeader(3, "写入", done: false, current: model.authenticated)
         } footer: {
             if model.authenticated {
                 Text(model.selfTestOK == true
@@ -587,8 +605,28 @@ struct RootView: View {
         }
     }
 
-    private var tftSection: some View {
-        Section {
+    @ViewBuilder
+    private var vehicleWriteRows: some View {
+        tftRows
+        if model.profile == .mzmix2024 {
+            lightSection
+                .disabled(!model.canUseMzMixControls)
+            throttleLightSection
+                .disabled(!model.canUseMzMixControls)
+            extraSection
+                .disabled(!model.canUseMzMixControls)
+        }
+        if model.profile == .mz3_30 {
+            mz3Section.disabled(!model.canUseMz3Display)
+        }
+        BatteryProfileSection(model: model)
+        DiagnosticConsoleSection(model: model)
+            .id(model.vehicleSession)
+    }
+
+    private var tftRows: some View {
+        Group {
+            Text("TFT · 板 0x23").font(.subheadline.weight(.semibold))
             Picker("TFT 写入通道", selection: $model.tftWriteTransport) {
                 ForEach(TftWriteTransport.allCases, id: \.self) { transport in
                     Text(transport.rawValue).tag(transport)
@@ -619,7 +657,7 @@ struct RootView: View {
             }
 
             if model.profile == .mzmix2024 {
-                firmwareButton(.mzMixPowerPanel, "写入 TFT 功率面板 v17", "原厂 TFT v341 · 电压、电流和功率", symbol: "gauge.with.dots.needle.33percent")
+                firmwareButton(.mzMixPowerPanel, "写入 TFT 实用版 v19.4", "TFT v341 · 需配套 DIS v14 TFT R4", symbol: "gauge.with.dots.needle.33percent")
             }
 
             firmwareImportButton(for: .tft)
@@ -632,9 +670,6 @@ struct RootView: View {
                 }
                 .disabled(!canWrite(.customTFT))
             }
-        } header: {
-            Text("TFT · 板 0x23")
-        } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 if model.profile == .f2z110max {
                     Text("F2z 110 Max 的内置固件只有 DIS v2401。可选择自定义 TFT 文件。")
@@ -643,15 +678,16 @@ struct RootView: View {
                 } else if !model.profile.hasTFT {
                     Text("\(model.profile.rawValue) 无内置 TFT 固件，可选择自定义 TFT 文件。")
                 }
-                Text("Wi-Fi 写入需先完成蓝牙认证。写入前请确认固件适用于这块屏。")
+                Text("写入前请确认固件适用于这块屏。")
             }
+            .font(.caption).foregroundStyle(.secondary)
         }
     }
 
     // MARK: - 灯条
 
     private var lightSection: some View {
-        Section {
+        DisclosureGroup("灯条", isExpanded: $showLightBar.animation()) {
             ColorPicker("颜色", selection: $model.lastRGB, supportsOpacity: false)
             Button {
                 model.setHandleLight(model.lastRGB)
@@ -681,12 +717,8 @@ struct RootView: View {
                     set: { model.rgbUseResponseWrite = !$0 }
                 ))
             }
-        } header: {
-            Text("灯条")
-        } footer: {
-            Text(model.authenticated
-                 ? "命令即时生效；换颜色不变说明车机固件不接受自定义灯色。"
-                 : "连接并认证后才能发送。")
+            Text("命令即时生效。需要车机固件支持自定义灯色。")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -708,7 +740,7 @@ struct RootView: View {
     }
 
     private var throttleLightSection: some View {
-        Section {
+        DisclosureGroup("油门爆闪", isExpanded: $showThrottle.animation()) {
             Button {
                 model.readThrottle()
             } label: {
@@ -777,21 +809,17 @@ struct RootView: View {
                     IconTile(symbol: "arrow.up.circle")
                 }
             }
-            .disabled(!canUseVehicleControls || !model.throttle.calibrated)
+            .disabled(!canUseVehicleControls || !model.throttleLoaded || !model.throttle.calibrated)
 
             Button("恢复默认") { model.resetThrottle() }
-                .disabled(!canUseVehicleControls)
-        } header: {
-            Text("灯光 · 油门爆闪")
-        } footer: {
-            Text(model.canUseMzMixControls
-                 ? "需要先刷 MZMIX2024 灯效固件。松开点与全油门点必须不同才能启用。写入后请断电重启仪表。"
-                 : "请连接并认证 MZMIX2024（0WDA）后再操作油门灯效。")
+                .disabled(!canUseVehicleControls || !model.throttleLoaded)
+            Text("请先读取当前设置。松开点与全油门点必须不同才能启用。写入后请断电重启仪表。")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
     private var extraSection: some View {
-        Section {
+        Group {
             DisclosureGroup("灯效（P 档 / 行车灯）") {
                 zoneEditor(zone: 0, title: "P 档灯")
                 zoneEditor(zone: 1, title: "行车灯")
@@ -819,7 +847,7 @@ struct RootView: View {
                     }
                     .buttonStyle(.borderless)
                     .disabled(!canUseVehicleControls)
-                    Text("需 DIS v601 灯效 v12、v13 或 v14。固件写入成功后，同车重连并认证时会自动开启一次，可在这里手动恢复。")
+                    Text("需 DIS v601 灯效 v12、v13 或 v14。仅当刷写前已开启，才会在写入成功、同车重连并认证后恢复一次。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -851,6 +879,10 @@ struct RootView: View {
                 .buttonStyle(.borderless)
                 .disabled(!canUseVehicleControls)
                 if model.authenticated, let peak = model.powerPeak {
+                    if peak.hasPercent, peak.percent < peak.settings.thresholdPercent {
+                        Text("当前功率 \(peak.percent)% 低于触发阈值 \(peak.settings.thresholdPercent)%，暂不触发峰值灯。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Text("原始 \(peak.hasRaw ? "\(peak.raw)" : "—") · 峰值 \(peak.hasPeak ? "\(peak.peak)" : "—") · \(peak.hasPercent ? "\(peak.percent)%" : "—")")
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
@@ -859,12 +891,10 @@ struct RootView: View {
             .onChange(of: showPowerPeak) { expanded in
                 if !expanded, model.powerPolling == .peak { model.stopPowerPolling() }
             }
-        } header: {
-            Text("灯效与诊断")
-        } footer: {
             Text(model.canUseMzMixControls
-                 ? "这些命令需要 DIS v601 灯效固件，未刷时车端不会应答。"
-                 : "请连接并认证 MZMIX2024（0WDA）后再读取诊断数据或操作灯效。")
+                 ? "灯效与诊断需要 DIS v601 灯效固件。"
+                 : "请连接并认证 MZMIX2024（0WDA）后再操作灯效与诊断。")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -980,7 +1010,7 @@ struct RootView: View {
     }
 
     private var mz3Section: some View {
-        Section {
+        DisclosureGroup("MZ3 速度显示") {
             Button { model.readMz3Speed() } label: {
                 writeLabel("读取速度显示状态",
                            model.mz3SpeedDisplay.map { $0 == .actual ? "显示实际速度" : "使用原厂表显" },
@@ -998,9 +1028,6 @@ struct RootView: View {
                            symbol: "arrow.down.doc")
 
             firmwareButton(.mz3TftEgg, "写入 TFT 彩蛋版 v607", FirmwareCatalog.mz3TftEgg.fileName, symbol: "sparkles")
-        } header: {
-            Text("MZ3 速度显示")
-        } footer: {
             if !model.canUseMz3Display {
                 Text("连接并认证匹配的 MZ3 30 后才能操作。")
             }
@@ -1060,7 +1087,7 @@ struct RootView: View {
 
     private var aboutSection: some View {
         Section {
-            LabeledContent("版本", value: installedVersion?.label ?? "未知")
+            LabeledRow("版本", value: installedVersion?.label ?? "未知")
             Picker("外观", selection: Binding(
                 get: { model.appearance },
                 set: { model.appearance = $0; model.persistAppearance() }
@@ -1086,7 +1113,7 @@ struct RootView: View {
             }
 
             Button {
-                model.runSelfTest()
+                model.runSelfTest(force: true)
             } label: {
                 Label {
                     Text("协议自检")

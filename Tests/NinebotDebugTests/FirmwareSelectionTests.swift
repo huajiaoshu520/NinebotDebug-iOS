@@ -7,7 +7,7 @@ final class FirmwareSelectionTests: XCTestCase {
         let stock = try XCTUnwrap(FirmwareCatalog.stock(for: .f90m))
         XCTAssertFalse(stock.thirdParty)
         XCTAssertTrue(stock.label.contains("原厂（用户提供）"))
-        let profiles: [FirmwareProfile] = [.mz3_30, .mmax2, .mzmix25, .fz3_110, .cz90, .nzmix, .f90m, .mzmax2025]
+        let profiles: [FirmwareProfile] = [.mz3_30, .mmax2, .mzmix25, .fz3_110, .cz90, .nzmix, .f90m, .mzmax2025, .vzmix, .mz1_30]
         for profile in profiles {
             let asset = try XCTUnwrap(FirmwareCatalog.speed(for: profile), profile.rawValue)
             XCTAssertTrue(asset.thirdParty, profile.rawValue)
@@ -104,7 +104,7 @@ final class FirmwareSelectionTests: XCTestCase {
         try XCTUnwrap(model.confirm).onConfirm()
         model.selectFirmwareProfile(.nzmix)
         model.selectFirmwareProfile(.f90m)
-        try await Task.sleep(for: .milliseconds(550))
+        try await Task.sleep(nanoseconds: 550_000_000)
         XCTAssertNil(model.confirm)
         XCTAssertFalse(model.busy)
     }
@@ -296,5 +296,38 @@ final class FirmwareSelectionTests: XCTestCase {
         model.selectFirmwareProfile(.f90m)
         XCTAssertNotNil(model.writeRestriction(kind))
         XCTAssertThrowsError(try kind.loadData(profile: .f90m, customDIS: nil, customTFT: nil))
+    }
+
+    @MainActor
+    func testMzMixRequiresThrottleReadBeforeWriteOrReset() async {
+        let model = vehicle("0WDA")
+        XCTAssertTrue(model.canUseMzMixControls)
+        model.writeThrottle()
+        XCTAssertEqual(model.alert?.title, "请先读取油门设置")
+        XCTAssertFalse(model.throttleBusy)
+        model.alert = nil
+        model.resetThrottle()
+        XCTAssertEqual(model.alert?.title, "请先读取油门设置")
+        XCTAssertFalse(model.throttleBusy)
+        XCTAssertEqual(model.powerPeakSettings.thresholdPercent, 75)
+    }
+
+    @MainActor
+    func testSameDeviceReconnectPreservesCurrentSession() async throws {
+        let model = vehicle("1RDA")
+        let session = try XCTUnwrap(model.vehicleSession)
+        model.lastDeviceID = session.deviceID
+        model.lastDeviceName = session.serial
+        model.reconnectLast()
+        XCTAssertEqual(model.vehicleSession, session)
+        XCTAssertTrue(model.authenticated)
+    }
+
+    func testMzMixPairedFirmwarePromptsListBothVersions() {
+        for kind in [WriteKind.lightingFirmwareV14, .mzMixPowerPanel] {
+            let message = kind.describe(profile: .mzmix2024, customDIS: nil, customTFT: nil).message
+            XCTAssertTrue(message.contains("v14 TFT R4"))
+            XCTAssertTrue(message.contains("v19.4"))
+        }
     }
 }

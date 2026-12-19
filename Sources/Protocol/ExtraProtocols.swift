@@ -312,7 +312,7 @@ enum PowerPeak {
         var secondColor: Color {
             Color(red: Double(secondRed)/255, green: Double(secondGreen)/255, blue: Double(secondBlue)/255)
         }
-        static let `default` = Settings(enabled: false, thresholdPercent: 50, red: 255, green: 105, blue: 180)
+        static let `default` = Settings(enabled: false, thresholdPercent: 75, red: 255, green: 105, blue: 180)
     }
 
     struct Snapshot {

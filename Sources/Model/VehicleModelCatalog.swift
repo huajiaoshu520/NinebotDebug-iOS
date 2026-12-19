@@ -96,22 +96,49 @@ enum VehicleModelCatalog {
     }
 
     static func scanLabel(_ serial: String?) -> String? {
-        guard let match = find(serial) else { return nil }
-        return "\(match.displayName) (\(match.code))"
+        if let match = find(serial) {
+            return "\(match.displayName) (\(match.code))"
+        }
+        guard looksLikeSerial(serial) else { return nil }
+        return "未知车型 (\(normalize(serial).prefix(4)))"
+    }
+
+    /// 未登记的广播名只用于筛选扫描结果，不参与车型或固件匹配。
+    private enum NameKind: Int {
+        case other, candidate, legacy, known
+    }
+
+    private static func nameKind(_ serial: String?) -> NameKind {
+        guard let raw = serial?.trimmingCharacters(in: .whitespacesAndNewlines),
+              (14...15).contains(raw.count),
+              raw.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return .other }
+        let text = raw.uppercased()
+        if text.hasPrefix("NBNAVI") { return .other }
+        if grouped[String(text.prefix(4))] != nil { return .known }
+        if text.hasPrefix("0W") { return .legacy }
+        return text.filter(\.isNumber).count >= 5 ? .candidate : .other
     }
 
     static func isKnownSerial(_ serial: String?) -> Bool {
-        let value = normalize(serial)
-        guard (14...15).contains(value.count),
-              value.allSatisfy({ $0.isLetter || $0.isNumber }) else { return false }
-        return grouped[String(value.prefix(4))] != nil
+        nameKind(serial) == .known
     }
 
-    /// 广播名像不像车辆 SN：14–15 位字母数字，且前四位在车型表里或形如 0Wxx
-    static func looksLikeSerial(_ value: String?) -> Bool {
-        let text = normalize(value)
-        guard (14...15).contains(text.count),
-              text.allSatisfy({ $0.isLetter || $0.isNumber }) else { return false }
-        return grouped[String(text.prefix(4))] != nil || text.hasPrefix("0W")
+    static func looksLikeSerial(_ serial: String?) -> Bool {
+        nameKind(serial) != .other
+    }
+
+    /// 广播、上次扫描与 GAP 名可能不同。优先保留已知车型，同级按输入顺序取原名。
+    static func preferredName(_ candidates: [String]) -> String {
+        var best = ""
+        var bestKind = NameKind.other
+        for name in candidates where !name.isEmpty {
+            let kind = nameKind(name)
+            if kind == .known { return name }
+            if best.isEmpty || kind.rawValue > bestKind.rawValue {
+                best = name
+                bestKind = kind
+            }
+        }
+        return best
     }
 }

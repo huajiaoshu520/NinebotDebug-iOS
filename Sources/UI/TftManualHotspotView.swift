@@ -7,7 +7,7 @@ struct TftManualHotspotView: View {
     let hotspot: TftWiFiInfo
     let failureMessage: String
     let localNetworkDenied: Bool
-    let onContinue: (TftWiFiNetwork.HotspotVerification) -> Void
+    let onContinue: () -> Void
     let onUseBluetooth: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
@@ -18,7 +18,7 @@ struct TftManualHotspotView: View {
     @State private var copiedPassword = false
 
     var body: some View {
-        NavigationStack {
+        CompatNavigationStack {
             Form {
                 if !failureMessage.isEmpty {
                     Section {
@@ -29,7 +29,7 @@ struct TftManualHotspotView: View {
                     }
                 }
                 Section {
-                    LabeledContent("热点名称") {
+                    LabeledRow("热点名称") {
                         Text(verbatim: hotspot.ssid).textSelection(.enabled)
                     }
                     if !hotspot.passphrase.isEmpty {
@@ -50,10 +50,6 @@ struct TftManualHotspotView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                         if verificationError == .ssidUnavailable {
                             locationActions
-                            Text("请在系统设置中核对带勾的 Wi-Fi 名称与上方完全一致。选错热点可能把固件发给另一台仪表。")
-                                .font(.footnote).foregroundStyle(.secondary)
-                            Button("我已在设置里核对热点，继续") { verify(allowing: .userConfirmedSSID) }
-                                .disabled(verification != nil)
                         }
                     }
                 }
@@ -101,16 +97,15 @@ struct TftManualHotspotView: View {
         UIApplication.shared.open(url)
     }
 
-    private func verify(allowing confirmation: TftWiFiNetwork.HotspotVerification = .systemSSID) {
+    private func verify() {
         guard verification == nil else { return }
-        guard confirmation == .systemSSID || verificationError == .ssidUnavailable else { return }
         verificationError = nil
         verification = Task { @MainActor in
             defer { verification = nil }
             do {
-                let verified = try await TftWiFiNetwork.verifyCurrentHotspot(hotspot, allowing: confirmation)
+                try await TftWiFiNetwork.verifyCurrentHotspot(hotspot)
                 try Task.checkCancellation()
-                onContinue(verified)
+                onContinue()
             } catch is CancellationError {
                 return
             } catch let error as TftWiFiNetwork.JoinError {

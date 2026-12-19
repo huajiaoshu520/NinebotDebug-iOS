@@ -4,12 +4,12 @@ struct BatteryProfileSection: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        Section {
+        DisclosureGroup("电池容量") {
             if let session = model.vehicleSession {
                 let state = model.batteryProfile
                 let writable = BatteryProfileState.canWrite(session)
                 if state.session == session, let current = state.current, let selected = state.selected {
-                    LabeledContent("当前档位", value: current.label)
+                    LabeledRow("当前档位", value: current.label)
                     if writable {
                         Picker("标称电压", selection: Binding(
                             get: { selected.voltage },
@@ -32,7 +32,7 @@ struct BatteryProfileSection: View {
                     Text("请先读取车辆当前档位。").foregroundStyle(.secondary)
                 }
                 if let backup = state.backup, state.session == session {
-                    LabeledContent("写入前备份", value: backup.label)
+                    LabeledRow("写入前备份", value: backup.label)
                         .font(.footnote)
                 }
                 if let activity = state.activity {
@@ -48,7 +48,7 @@ struct BatteryProfileSection: View {
                             .disabled(model.selfTestOK != true || state.target(for: session, restore: true) == nil)
                         Spacer()
                         Button("写入") { model.requestBatteryProfileWrite(restore: false) }
-                            .fontWeight(.semibold)
+                            .font(.body.weight(.semibold))
                             .disabled(model.selfTestOK != true || state.target(for: session, restore: false) == nil)
                     }
                 }
@@ -56,9 +56,6 @@ struct BatteryProfileSection: View {
             } else {
                 Text("连接车辆并完成认证后可读取电池档位。").foregroundStyle(.secondary)
             }
-        } header: {
-            Text("电池容量")
-        } footer: {
             if let session = model.vehicleSession {
                 if !BatteryProfileState.canWrite(session) {
                     Text("该车辆仅支持读取电池档位。")

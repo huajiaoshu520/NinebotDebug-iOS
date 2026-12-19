@@ -3,6 +3,12 @@ import UIKit
 
 struct LogView: View {
     @ObservedObject var model: AppModel
+    @State private var export: LogExport?
+
+    private struct LogExport: Identifiable {
+        let id = UUID()
+        let text: String
+    }
 
     var body: some View {
         List {
@@ -18,13 +24,19 @@ struct LogView: View {
         .navigationTitle("运行日志")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .navigationBarTrailing) {
                 Menu {
                     Button {
                         UIPasteboard.general.string = model.logTextForCopy()
                     } label: {
                         Label("复制全部", systemImage: "doc.on.doc")
                     }
+                    Button {
+                        export = LogExport(text: model.logTextForCopy())
+                    } label: {
+                        Label("导出 / 分享日志", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(model.logLines.isEmpty)
                     Button(role: .destructive) {
                         model.clearLog()
                     } label: {
@@ -34,6 +46,9 @@ struct LogView: View {
                     Image(systemName: "ellipsis.circle")
                 }
             }
+        }
+        .sheet(item: $export) { snapshot in
+            ActivityShareView(items: [snapshot.text])
         }
     }
 }
@@ -207,7 +222,7 @@ struct SavedKeysView: View {
         .navigationTitle("已保存密钥")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .navigationBarTrailing) {
                 Button("清空", role: .destructive) { confirmClear = true }
                     .disabled(model.savedKeys.isEmpty)
             }

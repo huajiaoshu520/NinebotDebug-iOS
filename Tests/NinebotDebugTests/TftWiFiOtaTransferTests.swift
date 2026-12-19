@@ -328,7 +328,8 @@ final class TftWiFiOtaTransferTests: XCTestCase {
         let dash = TftMockDash()
         let pipe = PipeConnection(dash: dash)
         let run = TransferRun()
-        XCTAssertEqual(TftWiFiOTAClient.Timing.production.writeTimeout, 10)
+        XCTAssertEqual(TftWiFiOTAClient.Timing.production.writeTimeout, 20)
+        XCTAssertEqual(TftWiFiOTAClient.Timing.production.writeWindowLimit, 20)
         run.timing.writeTimeout = 0.05
         pipe.muteAfterResponses = 2 // BEGIN + first window
         do {
@@ -648,10 +649,9 @@ final class TftWiFiConnectionRetryTests: XCTestCase {
         let attempts = Attempts()
         attempts.failures = [TftWiFiOTAClient.ConnectionError.unavailable("暂未就绪"),
                              TftWiFiOTAClient.ConnectionError.unavailable("仍未就绪")]
-        let clock = ContinuousClock()
-        let start = clock.now
+        let start = DispatchTime.now().uptimeNanoseconds
         try await attempts.client.testConnection(host: host)
-        XCTAssertGreaterThanOrEqual(start.duration(to: clock.now), .milliseconds(800))
+        XCTAssertGreaterThanOrEqual(DispatchTime.now().uptimeNanoseconds - start, 800_000_000)
         attempts.assertClosed(3)
         XCTAssertTrue(attempts.pipes.allSatisfy { $0.receivedFrames.isEmpty })
     }

@@ -13,8 +13,7 @@ struct ScanHit: Identifiable {
     }
 
     var isVehicleCandidate: Bool {
-        guard !name.isEmpty, !name.hasPrefix("NBNavi") else { return false }
-        return VehicleModelCatalog.looksLikeSerial(name)
+        VehicleModelCatalog.looksLikeSerial(name)
     }
 
     var shortIdentifier: String {
@@ -214,11 +213,25 @@ final class VehicleBLEClient: NSObject {
 
     // MARK: - 连接
 
+    static func isDuplicateConnection(to requested: UUID, current: UUID, state: CBPeripheralState) -> Bool {
+        requested == current && (state == .connecting || state == .connected)
+    }
+
+    /// 扫描列表和直连共用同一个串行队列。重复点击时不能拆掉原有连接和认证会话。
+    private func prepareConnection(to id: UUID) -> Bool {
+        if let peripheral, Self.isDuplicateConnection(to: id, current: peripheral.identifier, state: peripheral.state) {
+            emitLog("[BLE] 已在连接或已连接该设备，忽略重复连接")
+            return false
+        }
+        allowsRestoration = false
+        finishScan()
+        teardown(reason: nil)
+        return true
+    }
+
     func connect(_ hit: ScanHit) {
         queue.async {
-            self.allowsRestoration = false
-            self.finishScan()
-            self.teardown(reason: nil)
+            guard self.prepareConnection(to: hit.id) else { return }
             self.deviceName = hit.name
             self.peripheral = hit.peripheral
             hit.peripheral.delegate = self
@@ -237,9 +250,7 @@ final class VehicleBLEClient: NSObject {
     /// 绕过扫描，直接用系统记住的 UUID 重连（车不广播时唯一的办法）。
     func connectKnown(id: UUID, name: String) {
         queue.async {
-            self.allowsRestoration = false
-            self.finishScan()
-            self.teardown(reason: nil)
+            guard self.prepareConnection(to: id) else { return }
             let known = self.central.retrievePeripherals(withIdentifiers: [id])
             guard let target = known.first else {
                 self.emitStatus("系统里已经没有这台设备的记录，请让仪表断电重启后再扫描")
@@ -1427,9 +1438,7 @@ extension VehicleBLEClient: CBCentralManagerDelegate, CBPeripheralDelegate {
         let peripheralName = peripheral.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let previous = scanHits[peripheral.identifier]
         let previousName = previous?.name ?? ""
-        let candidates = [advertised, previousName, peripheralName]
-        let name = candidates.first(where: { VehicleModelCatalog.looksLikeSerial($0) })
-            ?? candidates.first(where: { !$0.isEmpty }) ?? ""
+        let name = VehicleModelCatalog.preferredName([advertised, previousName, peripheralName])
         var manufacturers = Set(previous?.manufacturerIds ?? [])
         if let data = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data,
            data.count >= 2 {
@@ -1453,10 +1462,10 @@ extension VehicleBLEClient: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     private func discoverVehicleServices(on peripheral: CBPeripheral) {
-        // 广播里可能没有 local name；连上后系统通常能读到 GAP 名，优先用它派生密钥
+        // 广播可能没有可用的 local name。只有 GAP 名更可靠时才替换。
         if let gapName = peripheral.name?.trimmingCharacters(in: .whitespacesAndNewlines),
-           VehicleModelCatalog.looksLikeSerial(gapName),
-           !VehicleModelCatalog.looksLikeSerial(deviceName) {
+           gapName != deviceName, VehicleModelCatalog.looksLikeSerial(gapName),
+           VehicleModelCatalog.preferredName([deviceName, gapName]) == gapName {
             deviceName = gapName
             emitLog("[BLE] 采用 GAP 名派生密钥：\(gapName)")
         }
