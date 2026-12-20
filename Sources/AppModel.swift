@@ -161,7 +161,9 @@ final class AppModel: ObservableObject {
     @Published var stage = ""
     @Published var progress: Double = 0
     @Published var progressDetail = ""
-    @Published var logLines: [String] = []
+    @Published private(set) var logLines: [String] = []
+    @Published private(set) var previousLogLines: [String] = []
+    private let logStore: SessionLogStore?
     @Published var confirm: ConfirmState?
     @Published var alert: AlertState?
     @Published var lastRGB = Color(red: 1.0, green: 0.25, blue: 0.63)
@@ -184,13 +186,15 @@ final class AppModel: ObservableObject {
 
     private let disclaimerKey = "ninebot.disclaimer.accepted.v1"
 
-    init() {
+    init(logStore: SessionLogStore? = nil) {
+        self.logStore = logStore
         let defaults = UserDefaults.standard
         let lastID = defaults.string(forKey: "ninebot.lastDeviceID").flatMap(UUID.init(uuidString:))
         let lastName = defaults.string(forKey: "ninebot.lastDeviceName") ?? ""
         client = VehicleBLEClient(lastVehicleID: lastID, lastVehicleName: lastName)
         lastDeviceID = lastID
         lastDeviceName = lastName
+        previousLogLines = logStore?.takePrevious() ?? []
         showDisclaimer = !defaults.bool(forKey: disclaimerKey)
         client.onStatus = { [weak self] text in
             guard let self, self.status != text else { return }
@@ -1513,7 +1517,7 @@ final class AppModel: ObservableObject {
 
     // MARK: - 日志
 
-    private static let logLineLimit = 400
+    private static let logLineLimit = SessionLogStore.limit
     private static let logTimeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss"
@@ -1559,9 +1563,16 @@ final class AppModel: ObservableObject {
         let retained = (logLines + pendingLogs).suffix(Self.logLineLimit)
         pendingLogs.removeAll(keepingCapacity: true)
         logLines = Array(retained)
+        logStore?.save(logLines)
     }
 
-    func logTextForCopy() -> String {
+    func saveLogsBeforeSuspension() {
+        flushLogs()
+        logStore?.flush()
+    }
+
+    func logTextForCopy(previous: Bool = false) -> String {
+        if previous { return previousLogLines.joined(separator: "\n") }
         flushLogs()
         return logLines.joined(separator: "\n")
     }
@@ -1570,7 +1581,12 @@ final class AppModel: ObservableObject {
         logFlushTask?.cancel()
         logFlushTask = nil
         pendingLogs.removeAll(keepingCapacity: true)
+        logStore?.clear()
         if !logLines.isEmpty { logLines.removeAll() }
+    }
+
+    func clearPreviousLog() {
+        previousLogLines.removeAll()
     }
 }
 

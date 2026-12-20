@@ -17,7 +17,8 @@ final class FirmwareDeltaTests: XCTestCase {
             }
         }
         XCTAssertEqual(files.count, 39)
-        XCTAssertEqual(derived.count, 17)
+        XCTAssertEqual(derived.count, 18)
+        XCTAssertTrue(derived.contains(FirmwareCatalog.lightingFirmwareV14.fileName))
         XCTAssertTrue(derived.contains(FirmwareCatalog.vzmixSpeed.fileName))
         XCTAssertTrue(derived.contains(FirmwareCatalog.mz1Speed.fileName))
     }

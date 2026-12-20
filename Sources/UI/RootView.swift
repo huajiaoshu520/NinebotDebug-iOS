@@ -73,7 +73,10 @@ struct RootView: View {
             }
             .onChange(of: model.vehicleSession) { _ in collapseControls() }
             .onChange(of: scenePhase) { phase in
-                if phase == .background { model.stopPowerPolling() }
+                if phase == .background {
+                    model.stopPowerPolling()
+                    model.saveLogsBeforeSuspension()
+                }
             }
         }
         .tint(.accentColor)

@@ -6,7 +6,7 @@ struct NinebotDebugApp: App {
     @State private var showSplash = !UIAccessibility.isReduceMotionEnabled
 
     init() {
-        let model = AppModel()
+        let model = AppModel(logStore: .applicationStore())
         _model = StateObject(wrappedValue: model)
     }
 

@@ -4,6 +4,7 @@ import UIKit
 struct LogView: View {
     @ObservedObject var model: AppModel
     @State private var export: LogExport?
+    @State private var showPrevious = false
 
     private struct LogExport: Identifiable {
         let id = UUID()
@@ -11,12 +12,22 @@ struct LogView: View {
     }
 
     var body: some View {
+        let lines = showPrevious ? model.previousLogLines : model.logLines
         List {
-            if model.logLines.isEmpty {
-                Text("还没有日志").foregroundStyle(.secondary)
+            if !model.previousLogLines.isEmpty {
+                Picker("日志会话", selection: $showPrevious) {
+                    Text("本次日志（\(model.logLines.count) 行）").tag(false)
+                    Text("上次日志（\(model.previousLogLines.count) 行）").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             }
-            ForEach(model.logLines.indices, id: \.self) { index in
-                Text(model.logLines[index])
+            if lines.isEmpty {
+                Text(showPrevious ? "没有上次日志" : "还没有日志").foregroundStyle(.secondary)
+            }
+            ForEach(lines.indices, id: \.self) { index in
+                Text(lines[index])
                     .font(.caption2.monospaced())
                     .textSelection(.enabled)
             }
@@ -27,20 +38,25 @@ struct LogView: View {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Menu {
                     Button {
-                        UIPasteboard.general.string = model.logTextForCopy()
+                        UIPasteboard.general.string = model.logTextForCopy(previous: showPrevious)
                     } label: {
                         Label("复制全部", systemImage: "doc.on.doc")
                     }
                     Button {
-                        export = LogExport(text: model.logTextForCopy())
+                        export = LogExport(text: model.logTextForCopy(previous: showPrevious))
                     } label: {
                         Label("导出 / 分享日志", systemImage: "square.and.arrow.up")
                     }
-                    .disabled(model.logLines.isEmpty)
+                    .disabled(lines.isEmpty)
                     Button(role: .destructive) {
-                        model.clearLog()
+                        if showPrevious {
+                            showPrevious = false
+                            model.clearPreviousLog()
+                        } else {
+                            model.clearLog()
+                        }
                     } label: {
-                        Label("清空", systemImage: "trash")
+                        Label(showPrevious ? "清空上次日志" : "清空本次日志", systemImage: "trash")
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
