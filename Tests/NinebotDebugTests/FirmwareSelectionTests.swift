@@ -3,6 +3,27 @@ import XCTest
 @testable import NinebotDebug
 
 final class FirmwareSelectionTests: XCTestCase {
+    @MainActor
+    func testImportedMMAX2ReferencesKeepVehicleAndBoardChecks() async {
+        let eligible = vehicle("1RDA")
+        let other = vehicle("0WDA")
+        for asset in [FirmwareCatalog.mmax2TftReference, FirmwareCatalog.mmax2TftCardToggle] {
+            let file = CustomFirmware(name: "renamed.bin", data: Data(), sha256: asset.sha256,
+                                      knownLabel: nil, containerChecked: true)
+            eligible.customTFT = file
+            eligible.customDIS = file
+            other.customTFT = file
+            XCTAssertNil(eligible.writeRestriction(.customTFT))
+            XCTAssertNotNil(eligible.writeRestriction(.customDIS))
+            XCTAssertNotNil(other.writeRestriction(.customTFT))
+            let message = WriteKind.customTFT.describe(profile: .mmax2, customDIS: nil, customTFT: file).message
+            XCTAssertTrue(message.contains("M3 95C"))
+            XCTAssertTrue(message.contains("实车兼容性待验证"))
+        }
+        eligible.authenticated = false
+        XCTAssertNotNil(eligible.writeRestriction(.customTFT))
+    }
+
     func testFirmwareSourceLabelsMatchUserFacingSelection() throws {
         let stock = try XCTUnwrap(FirmwareCatalog.stock(for: .f90m))
         XCTAssertFalse(stock.thirdParty)
@@ -270,7 +291,7 @@ final class FirmwareSelectionTests: XCTestCase {
         for kind: WriteKind in [.disStock, .disSpeed, .tftStock] {
             XCTAssertNotNil(model.writeRestriction(kind))
         }
-        model.customTFT = CustomFirmware(name: "test", data: Data([1]), sha256: "", knownLabel: nil)
+        model.customTFT = CustomFirmware(name: "test", data: Data([1]), sha256: "", knownLabel: nil, containerChecked: false)
         XCTAssertNil(model.writeRestriction(.customTFT))
     }
 

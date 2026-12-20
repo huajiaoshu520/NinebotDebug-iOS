@@ -3,14 +3,6 @@ import SwiftUI
 import UIKit
 import CoreBluetooth
 
-struct CustomFirmware {
-    let name: String
-    let data: Data
-    let sha256: String
-    let knownLabel: String?
-    var size: Int { data.count }
-}
-
 struct ConfirmState: Identifiable {
     let id = UUID()
     let title: String
@@ -765,8 +757,16 @@ final class AppModel: ObservableObject {
         guard selfTestOK == true else {
             return "请在「关于」中运行协议自检，全部通过后才能写入。"
         }
-        if kind == .customDIS { return customDIS == nil ? "请先选择自定义 DIS 文件。" : nil }
-        if kind == .customTFT { return customTFT == nil ? "请先选择自定义 TFT 文件。" : nil }
+        if kind == .customDIS || kind == .customTFT {
+            guard let file = kind.isTFT ? customTFT : customDIS else {
+                return kind.isTFT ? "请先选择自定义 TFT 文件。" : "请先选择自定义 DIS 文件。"
+            }
+            if file.isMMAX2Reference {
+                guard kind.isTFT else { return "所选文件为 TFT 参考包，不能写入 DIS。" }
+                return connectedModelCode == "1RDA" ? nil : "参考包仅限 1RDA 的 MMAX2 110P。"
+            }
+            return nil
+        }
         guard let asset = kind.bundledAsset(for: profile), asset.storage != .verificationOnly,
               kind.isTFT == (asset.storage == .encryptedTFT) else {
             return "当前方案没有该项可写入的固件。"
@@ -866,7 +866,7 @@ final class AppModel: ObservableObject {
                     }
                 }
                 stage = "准备固件…"
-                progressDetail = "固件已校验，准备写入 · 剩余时间计算中"
+                progressDetail = "准备写入 · 剩余时间计算中"
                 let route = tftTransport.map { "（\($0.rawValue)）" } ?? ""
                 appendLog("===== 开始写入 \(kind.logTitle)\(route) =====")
                 let firmware = try kind.loadData(profile: selection.profile,
@@ -1735,14 +1735,15 @@ enum WriteKind: CaseIterable {
             }
             return Description(title: FirmwareCatalog.tftLabel(for: profile) ?? asset.label,
                                message: "\(asset.fileName)\nsize \(asset.size)\n\n将写入 TFT 板（0x23），耗时较长，请保持仪表供电。\(validation)")
-        case .customDIS:
-            let recognition = customDIS?.knownLabel.map { "\n已识别：\($0)" } ?? ""
-            return Description(title: "自定义 DIS：\(customDIS?.name ?? "")",
-                               message: "\(customDIS?.size ?? 0) 字节\nSHA-256 \(customDIS?.sha256.prefix(16) ?? "")…\(recognition)")
-        case .customTFT:
-            let recognition = customTFT?.knownLabel.map { "\n已识别：\($0)" } ?? ""
-            return Description(title: "自定义 TFT：\(customTFT?.name ?? "")",
-                               message: "\(customTFT?.size ?? 0) 字节\nSHA-256 \(customTFT?.sha256.prefix(16) ?? "")…\(recognition)")
+        case .customDIS, .customTFT:
+            let target = isTFT ? "TFT" : "DIS"
+            guard let file = isTFT ? customTFT : customDIS else {
+                return Description(title: "自定义 \(target)", message: "尚未选择固件。")
+            }
+            let recognition = file.knownLabel.map { "\n已识别：\($0)" } ?? ""
+            let source = file.isMMAX2Reference ? "\n参考包基于 M3 95C，MMAX2 110P 实车兼容性待验证。" : ""
+            return Description(title: "自定义 \(target)：\(file.name)",
+                               message: "\(file.size) 字节\nSHA-256 \(file.sha256.prefix(16))…\(recognition)\n\(file.containerStatus)\(source)")
         }
     }
 

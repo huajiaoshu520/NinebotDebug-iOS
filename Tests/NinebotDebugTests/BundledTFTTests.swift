@@ -59,7 +59,7 @@ final class BundledTFTTests: XCTestCase {
 
     func testCustomTFTKeepsOriginalBytesIncludingShortTail() throws {
         let data = Reference.firmware(count: 257)
-        let custom = CustomFirmware(name: "custom.bin", data: data, sha256: sha256Hex(data), knownLabel: nil)
+        let custom = CustomFirmware(name: "custom.bin", data: data, sha256: sha256Hex(data), knownLabel: nil, containerChecked: false)
         let result = try WriteKind.customTFT.loadData(profile: .mmax2, customDIS: nil, customTFT: custom)
         XCTAssertEqual(result, data)
     }

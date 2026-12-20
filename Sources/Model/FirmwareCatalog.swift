@@ -75,6 +75,23 @@ enum FirmwareProfile: String, CaseIterable, Identifiable {
     }
 }
 
+struct CustomFirmware {
+    let name: String
+    let data: Data
+    let sha256: String
+    let knownLabel: String?
+    let containerChecked: Bool
+    var size: Int { data.count }
+
+    var containerStatus: String {
+        containerChecked ? "容器校验和通过" : "文件长度未按 8 字节对齐，无法校验容器。文件可能不完整，请先核对来源和哈希。"
+    }
+
+    var isMMAX2Reference: Bool {
+        sha256 == FirmwareCatalog.mmax2TftReference.sha256 || sha256 == FirmwareCatalog.mmax2TftCardToggle.sha256
+    }
+}
+
 struct FirmwareAsset {
     enum Storage: Equatable {
         case plainDIS(sha256: String)
@@ -605,11 +622,26 @@ enum FirmwareCatalog {
         return nil
     }
 
-    static func loadExternal(url: URL, isTFT: Bool) throws -> (data: Data, sha256: String, knownLabel: String?) {
+    static func loadExternal(url: URL, isTFT: Bool) throws -> CustomFirmware {
         let data = try Data(contentsOf: url)
         guard !data.isEmpty else { throw BLEError.message("固件文件为空") }
         let sha256 = sha256Hex(data)
-        return (data, sha256, try externalFirmwareLabel(sha256: sha256, isTFT: isTFT))
+        let label = try externalFirmwareLabel(sha256: sha256, isTFT: isTFT)
+
+        // Preserve raw imports with a short tail. Never pad, strip or re-encode the bytes sent to the device.
+        let checked: Bool
+        if data.count.isMultiple(of: 8) {
+            do {
+                _ = try NinebotTEA().decrypt(data)
+                checked = true
+            } catch {
+                throw BLEError.message("固件容器校验失败，文件可能损坏或格式不受支持，已拒绝导入。")
+            }
+        } else {
+            checked = false
+        }
+        return CustomFirmware(name: url.lastPathComponent, data: data, sha256: sha256,
+                              knownLabel: label, containerChecked: checked)
     }
 
     // Android v2.8.5 rejects these three retired boot-animation packages on TFT import.

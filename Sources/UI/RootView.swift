@@ -568,6 +568,11 @@ struct RootView: View {
                             Text("已识别：\(label)").font(.caption).foregroundStyle(.secondary)
                         }
                     }
+                    if let firmware, readingFirmware != target {
+                        Text(firmware.containerStatus)
+                            .font(.caption)
+                            .foregroundColor(firmware.containerChecked ? .secondary : .orange)
+                    }
                     if let error = firmwareImportError, error.target == target {
                         Text(error.message)
                             .font(.caption)
@@ -1170,18 +1175,21 @@ struct RootView: View {
                 readingFirmware = nil
             }
             do {
-                let imported = try await Task.detached(priority: .userInitiated) {
+                let firmware = try await Task.detached(priority: .userInitiated) {
                     try FirmwareCatalog.loadExternal(url: url, isTFT: target == .tft)
                 }.value
-                let firmware = CustomFirmware(name: url.lastPathComponent, data: imported.data,
-                                              sha256: imported.sha256, knownLabel: imported.knownLabel)
                 switch target {
                 case .dis: model.customDIS = firmware
                 case .tft: model.customTFT = firmware
                 }
-                model.appendLog("[FW] 加载\(target.rawValue) \(firmware.name) (\(firmware.size) 字节) SHA-256 \(firmware.sha256)")
+                model.appendLog("[FW] 加载\(target.rawValue) \(firmware.name) (\(firmware.size) 字节) SHA-256 \(firmware.sha256) · \(firmware.containerStatus)")
             } catch {
-                let message = "无法读取文件：\(error.localizedDescription)"
+                // A failed replacement must not leave the previous file available for writing.
+                switch target {
+                case .dis: model.customDIS = nil
+                case .tft: model.customTFT = nil
+                }
+                let message = "无法导入文件：\(error.localizedDescription)"
                 firmwareImportError = (target, message)
                 model.appendLog("[FW] \(target.rawValue) \(message)")
             }

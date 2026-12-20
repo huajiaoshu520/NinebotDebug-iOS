@@ -2,6 +2,16 @@ import XCTest
 @testable import NinebotDebug
 
 final class ProtocolCompatibilityTests: XCTestCase {
+    func testStandardContainerRoundTripAndMalformedInput() throws {
+        let plain = Data((0..<1028).map { UInt8(truncatingIfNeeded: $0) })
+        let tea = NinebotTEA()
+        var encoded = tea.encrypt(plain)
+        XCTAssertEqual(try tea.decrypt(encoded), plain)
+        encoded[0] ^= 0xff
+        XCTAssertThrowsError(try tea.decrypt(encoded))
+        XCTAssertThrowsError(try tea.decrypt(Data([1, 2, 3])))
+    }
+
     func testBundledProtocolSelfTest() {
         // Exercise the same stock DIS, initial frame and session checks as the app.
         XCTAssertTrue(ProtocolSelfTest.run().passed)
