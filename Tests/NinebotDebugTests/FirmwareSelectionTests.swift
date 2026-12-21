@@ -24,6 +24,55 @@ final class FirmwareSelectionTests: XCTestCase {
         XCTAssertNotNil(eligible.writeRestriction(.customTFT))
     }
 
+    @MainActor
+    func testMzMixThemesRequireAuthenticated0WDAForBundledAndRenamedFiles() async throws {
+        let eligible = vehicle("0WDA")
+        let other = vehicle("1RDA")
+        other.selectFirmwareProfile(.mzmix2024)
+        let unauthenticated = vehicle("0WDA", authenticated: false)
+        let alternate = vehicle("0WDA")
+        alternate.selectFirmwareProfile(.untested)
+        for kind: WriteKind in [.tftEva01, .tftEva02, .tftChiren] {
+            let asset = try XCTUnwrap(kind.bundledAsset(for: .mzmix2024))
+            let data = try FirmwareCatalog.load(asset)
+            let file = CustomFirmware(name: "renamed.bin", data: data, sha256: sha256Hex(data),
+                                      knownLabel: nil, containerChecked: true)
+            XCTAssertTrue(file.isMzMixTheme)
+            eligible.customTFT = file
+            eligible.customDIS = file
+            XCTAssertNil(eligible.writeRestriction(kind))
+            XCTAssertNil(eligible.writeRestriction(.customTFT))
+            XCTAssertNotNil(eligible.writeRestriction(.customDIS))
+            for blocked in [other, unauthenticated, alternate] {
+                blocked.customTFT = file
+                XCTAssertNotNil(blocked.writeRestriction(kind))
+                XCTAssertNotNil(blocked.writeRestriction(.customTFT))
+            }
+        }
+    }
+
+    @MainActor
+    func testMzMixThemeRequiresSecondConfirmationAndRechecksSelection() async throws {
+        let model = vehicle("0WDA")
+        model.requestWrite(.tftChiren, transport: .wifi)
+        let first = try XCTUnwrap(model.confirm)
+        XCTAssertTrue(first.message.contains(FirmwareCatalog.mzMixTftChiren.fileName))
+        XCTAssertTrue(first.message.contains("第三方"))
+        XCTAssertTrue(first.message.contains("v341"))
+        let second = expectation(description: "主题二次确认")
+        let subscription = model.$confirm.compactMap { $0 }.filter { $0.title == "二次确认" }
+            .sink { _ in second.fulfill() }
+        first.onConfirm()
+        await fulfillment(of: [second], timeout: 3)
+        subscription.cancel()
+        let last = try XCTUnwrap(model.confirm)
+        XCTAssertTrue(last.confirmLabel.contains("Wi-Fi"))
+        model.selectFirmwareProfile(.untested)
+        last.onConfirm()
+        XCTAssertEqual(model.alert?.title, "车辆或固件方案已改变")
+        XCTAssertFalse(model.busy)
+    }
+
     func testFirmwareSourceLabelsMatchUserFacingSelection() throws {
         let stock = try XCTUnwrap(FirmwareCatalog.stock(for: .f90m))
         XCTAssertFalse(stock.thirdParty)

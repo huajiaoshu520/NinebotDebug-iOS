@@ -698,6 +698,12 @@ struct RootView: View {
 
             if model.profile == .mzmix2024 {
                 firmwareButton(.mzMixPowerPanel, "写入 TFT 实用版 v19.4", "TFT v341 · 需配套 DIS v14 TFT R4", symbol: "gauge.with.dots.needle.33percent")
+                firmwareButton(.tftEva01, "写入 TFT 初号机 · 二级菜单 18",
+                               "v341 · EVA01 · NOS · 第三方主题", symbol: "paintbrush.pointed.fill")
+                firmwareButton(.tftEva02, "写入 TFT 明日香 R4（含菜单）",
+                               "v341 · EVA02 · NOS50 · 200ms · 第三方主题", symbol: "paintbrush.fill")
+                firmwareButton(.tftChiren, "写入 TFT 赤刃（含菜单）",
+                               "v341 · Chiren · NOS50 · 200ms · 第三方主题", symbol: "flame.fill")
             }
 
             firmwareImportButton(for: .tft)
@@ -715,6 +721,8 @@ struct RootView: View {
                     Text("F2z 110 Max 的内置固件只有 DIS v2401。可选择自定义 TFT 文件。")
                 } else if model.profile == .mmax2 {
                     Text("这两份包基于 M3 95C TFT，显示已在 QEMU 验证，MMAX2 110P 实车兼容性待验证。写入入口仅对已认证的 1RDA 车辆开放。")
+                } else if model.profile == .mzmix2024 {
+                    Text(FirmwareCatalog.mzMixThemeWarning)
                 } else if !model.profile.hasTFT {
                     Text("\(model.profile.rawValue) 无内置 TFT 固件，可选择自定义 TFT 文件。")
                 }

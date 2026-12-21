@@ -98,6 +98,10 @@ struct CustomFirmware {
         containerChecked ? "容器校验和通过" : "文件长度未按 8 字节对齐，无法校验容器。文件可能不完整，请先核对来源和哈希。"
     }
 
+    var isMzMixTheme: Bool {
+        FirmwareCatalog.mzMixThemes.contains { $0.sha256 == sha256 }
+    }
+
     var isMMAX2Reference: Bool {
         sha256 == FirmwareCatalog.mmax2TftReference.sha256 || sha256 == FirmwareCatalog.mmax2TftCardToggle.sha256
     }
@@ -245,6 +249,30 @@ enum FirmwareCatalog {
         storage: .encryptedTFT,
         size: 1_812_784, label: "TFT v341 实用版 v19.4（配套 DIS v14 TFT R4）", thirdParty: false
     )
+
+    static let mzMixTftEva01 = FirmwareAsset(
+        fileName: "TFT_MZMIX24_v341_Unit02_EVA01_Menu18_NOS_blueEncrypt.bin",
+        sha256: "f533358101a5267ece968f1ad98ca692d1dcfdbcbb4fed964178d04970eaba73",
+        storage: .encryptedTFT,
+        size: 1_804_592, label: "TFT 初号机 · 二级菜单 18（第三方用户上传）", thirdParty: true
+    )
+
+    static let mzMixTftEva02 = FirmwareAsset(
+        fileName: "TFT_MZMIX24_v341_Unit02_EVA02_R4_NOS50_BLE_200ms_blueEncrypt.bin",
+        sha256: "40262ea012c9e420b7fd2ade86d8d2bcfa96ec28655f7a883ab11e6152a513d1",
+        storage: .encryptedTFT,
+        size: 1_813_736, label: "TFT 明日香 R4（含菜单，第三方用户上传）", thirdParty: true
+    )
+
+    static let mzMixTftChiren = FirmwareAsset(
+        fileName: "TFT_MZMIX24_v341_Unit02_EVA02_R4_NOS50_BLE_200ms_Chiren_blueEncrypt.bin",
+        sha256: "f261703b9b1049f93e38f4b1e896b4f7c94a819958dea03bf25c6ad277ddddc6",
+        storage: .encryptedTFT,
+        size: 1_813_736, label: "TFT 赤刃（含菜单，第三方用户上传）", thirdParty: true
+    )
+
+    static let mzMixThemes = [mzMixTftEva01, mzMixTftEva02, mzMixTftChiren]
+    static let mzMixThemeWarning = "第三方主题仅适用于 MZMIX2024（0WDA）的 TFT v341。请先核对屏幕型号和固件版本。未经过实车验证，写错可能导致仪表无法启动。"
 
     // MARK: 其它车型
 
@@ -558,6 +586,7 @@ enum FirmwareCatalog {
         switch profile {
         case .mzmix2024:
             assets += [lightingFirmwareV14, lightingFirmwareV13, lightingFirmwareV12, lightingFirmware, mzMixPowerPanel]
+            assets += mzMixThemes
         case .mz3_30:
             assets += [mz3SpeedToggle, mz3TftEgg]
         case .mmax2:
@@ -686,7 +715,7 @@ enum FirmwareCatalog {
     private static let knownTFTAssets = [
         tftStock, f2zTft, mz3StockTft.labeled("TFT 原厂 v607（v2.5.15，共用载荷）"),
         mz3TftEgg, mzMixPowerPanel, mmax2TftReference, mmax2TftCardToggle,
-    ]
+    ] + mzMixThemes
 
     private static let knownDISAssets = [
         mzmix25Stock.labeled("DIS 原厂 v3.1.5（MZ MIX 25 与 MZMAX2025 共用载荷）"),

@@ -23,7 +23,31 @@ final class BundledTFTTests: XCTestCase {
                 XCTAssertEqual(output, original, asset.label)
             }
         }
-        XCTAssertEqual(names.count, 7)
+        XCTAssertEqual(names.count, 10)
+    }
+
+    func testMzMixThemesMatchUpstreamAndResumeOnlyTheSameBIN() throws {
+        let themes: [(WriteKind, FirmwareAsset, String)] = [
+            (.tftEva01, FirmwareCatalog.mzMixTftEva01, "f533358101a5267ece968f1ad98ca692d1dcfdbcbb4fed964178d04970eaba73"),
+            (.tftEva02, FirmwareCatalog.mzMixTftEva02, "40262ea012c9e420b7fd2ade86d8d2bcfa96ec28655f7a883ab11e6152a513d1"),
+            (.tftChiren, FirmwareCatalog.mzMixTftChiren, "f261703b9b1049f93e38f4b1e896b4f7c94a819958dea03bf25c6ad277ddddc6")
+        ]
+        for (kind, asset, hash) in themes {
+            XCTAssertTrue(kind.isTFT)
+            XCTAssertTrue(asset.thirdParty)
+            XCTAssertEqual(asset.sha256, hash)
+            XCTAssertEqual(kind.bundledAsset(for: .mzmix2024)?.fileName, asset.fileName)
+            XCTAssertEqual(try FirmwareCatalog.externalFirmwareLabel(sha256: hash, isTFT: true), asset.label)
+            for profile in FirmwareProfile.allCases where profile != .mzmix2024 {
+                XCTAssertNil(kind.bundledAsset(for: profile), profile.rawValue)
+            }
+            let record = FirmwareResume(kind: kind, profile: .mzmix2024, transport: .wifi, sha256: hash)
+            let restored = try JSONDecoder().decode(FirmwareResume.self, from: JSONEncoder().encode(record))
+            XCTAssertTrue(restored.matches(customDIS: nil, customTFT: nil))
+            let other = FirmwareResume(kind: kind, profile: .mzmix2024, transport: .wifi,
+                                       sha256: FirmwareCatalog.mzMixPowerPanel.sha256)
+            XCTAssertFalse(other.matches(customDIS: nil, customTFT: nil))
+        }
     }
 
     func testMissingWrongSizeAndWrongHashAllBlockValidationAndWrite() {
