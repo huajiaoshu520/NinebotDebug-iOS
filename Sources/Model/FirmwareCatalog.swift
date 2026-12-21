@@ -85,6 +85,13 @@ struct CustomFirmware {
     let sha256: String
     let knownLabel: String?
     let containerChecked: Bool
+    var f2zLighting: F2ZLightingConfig? = nil
+
+    var isF2ZLighting: Bool {
+        f2zLighting != nil || sha256 == F2ZLightingGenerator.defaultHash ||
+        sha256 == F2ZLightingGenerator.baseHash || F2ZLightingGenerator.looksLikePackage(name)
+    }
+
     var size: Int { data.count }
 
     var containerStatus: String {
@@ -630,22 +637,35 @@ enum FirmwareCatalog {
         let data = try Data(contentsOf: url)
         guard !data.isEmpty else { throw BLEError.message("固件文件为空") }
         let sha256 = sha256Hex(data)
-        let label = try externalFirmwareLabel(sha256: sha256, isTFT: isTFT)
+        var label = try externalFirmwareLabel(sha256: sha256, isTFT: isTFT)
+        guard sha256 != F2ZLightingGenerator.baseHash, !F2ZLightingGenerator.hasLightingMarker(data) else {
+            throw BLEError.message("F2z 灯效底包不能直接写入，请先用灯效生成器生成 DIS 固件。")
+        }
+        var lighting: F2ZLightingConfig?
 
         // Preserve raw imports with a short tail. Never pad, strip or re-encode the bytes sent to the device.
         let checked: Bool
         if data.count.isMultiple(of: 8) {
+            let plain: Data
             do {
-                _ = try NinebotTEA().decrypt(data)
-                checked = true
+                plain = try NinebotTEA().decrypt(data)
             } catch {
                 throw BLEError.message("固件容器校验失败，文件可能损坏或格式不受支持，已拒绝导入。")
+            }
+            checked = true
+            lighting = try F2ZLightingGenerator.recognize(plain)
+            if lighting != nil {
+                guard !isTFT else { throw BLEError.message("F2z 110 Max 灯效包仅用于 DIS，不能导入 TFT。") }
+                label = F2ZLightingGenerator.label
             }
         } else {
             checked = false
         }
+        if F2ZLightingGenerator.looksLikePackage(url.lastPathComponent), lighting == nil {
+            throw BLEError.message("文件名标记为 F2z 110 Max 灯效包，但内容未通过该版本的校验。")
+        }
         return CustomFirmware(name: url.lastPathComponent, data: data, sha256: sha256,
-                              knownLabel: label, containerChecked: checked)
+                              knownLabel: label, containerChecked: checked, f2zLighting: lighting)
     }
 
     // Reject retired TFT images even if selected through the DIS importer.

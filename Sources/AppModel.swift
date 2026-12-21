@@ -727,7 +727,9 @@ final class AppModel: ObservableObject {
         let isCustom = kind == .customDIS || kind == .customTFT
         let warning = isCustom ? nil : firmwareProfileWarning
         let targetInstructions: String
-        if isCustom {
+        if kind == .customDIS, customDIS?.isF2ZLighting == true {
+            targetInstructions = F2ZLightingGenerator.warning
+        } else if isCustom {
             let target = VehicleModelCatalog.displayName(selection.serial) ?? "前缀 \(connectedModelCode ?? "未知") 的车辆"
             targetInstructions = "请核对所选文件适用于【\(target)】的目标板。"
         } else {
@@ -802,6 +804,21 @@ final class AppModel: ObservableObject {
         appendLog("[MODEL] 手动选择方案：\(target.rawValue)")
     }
 
+    // 可离线制作灯效包。已读取车辆身份时，生成和填入均核对车型。
+    var canPrepareF2ZLighting: Bool {
+        isOperationIdle && confirm == nil && profile == .f2z110max &&
+            (identity == nil || connectedModelCode == "0KDK")
+    }
+
+    func acceptF2ZLighting(_ firmware: CustomFirmware) -> Bool {
+        guard canPrepareF2ZLighting, let config = firmware.f2zLighting, firmware.containerChecked,
+              firmware.size == 430_160, firmware.sha256 == sha256Hex(firmware.data) else { return false }
+        customDIS = firmware
+        status = "已填入自定义 DIS，尚未写入。请核对 0KDK 半彩屏及 DIS 2401 版本。"
+        appendLog("[F2Z] 灯效包已填入 DIS · \(config.summary) · SHA-256 \(firmware.sha256)")
+        return true
+    }
+
     // 按钮、首次确认和真正开始写入共用同一套检查。常规方案允许手选，专用包单独核对。
     func writeRestriction(_ kind: WriteKind) -> String? {
         guard connected, authenticated, connectedDeviceID != nil, identity != nil else {
@@ -813,6 +830,15 @@ final class AppModel: ObservableObject {
         if kind == .customDIS || kind == .customTFT {
             guard let file = kind.isTFT ? customTFT : customDIS else {
                 return kind.isTFT ? "请先选择自定义 TFT 文件。" : "请先选择自定义 DIS 文件。"
+            }
+            if file.isF2ZLighting {
+                guard !kind.isTFT else { return "F2z 110 Max 灯效包不能写入 TFT。" }
+                guard profile == .f2z110max, connectedModelCode == "0KDK" else {
+                    return "灯效包仅限 0KDK 车辆，请核对 F2z 110 Max 方案和 DIS 2401 半彩屏。"
+                }
+                guard file.f2zLighting != nil, file.containerChecked, file.size == 430_160 else {
+                    return "灯效包未通过校验，请重新生成。"
+                }
             }
             if file.isMMAX2Reference {
                 guard kind.isTFT else { return "所选文件为 TFT 参考包，不能写入 DIS。" }
@@ -1819,7 +1845,10 @@ enum WriteKind: String, Codable, CaseIterable {
                 return Description(title: "自定义 \(target)", message: "尚未选择固件。")
             }
             let recognition = file.knownLabel.map { "\n已识别：\($0)" } ?? ""
-            let source = file.isMMAX2Reference ? "\n参考包基于 M3 95C，MMAX2 110P 实车兼容性待验证。" : ""
+            var source = file.isMMAX2Reference ? "\n参考包基于 M3 95C，MMAX2 110P 实车兼容性待验证。" : ""
+            if let config = file.f2zLighting {
+                source += "\n\(config.summary) · \(config.displayNote)\n\(F2ZLightingGenerator.warning)"
+            }
             return Description(title: "自定义 \(target)：\(file.name)",
                                message: "\(file.size) 字节\nSHA-256 \(file.sha256.prefix(16))…\(recognition)\n\(file.containerStatus)\(source)")
         }

@@ -448,6 +448,24 @@ struct RootView: View {
             }
             .disabled(model.busy)
 
+            if model.profile == .f2z110max {
+                NavigationLink {
+                    F2ZLightingView(model: model)
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("制作 DIS 2401 灯效包")
+                            Text("低 P 档灯与行车灯 · 仅限 0KDK 半彩屏")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        IconTile(symbol: "lightbulb")
+                    }
+                }
+                .disabled(!model.canPrepareF2ZLighting || readingFirmware != nil)
+            }
+
             if let note = model.profile.manualFirmwareWriteNote {
                 Text(note).font(.caption).foregroundStyle(.secondary)
             }
@@ -499,6 +517,9 @@ struct RootView: View {
                         Label("写入自定义 DIS", systemImage: "exclamationmark.triangle")
                     }
                     .disabled(!canWrite(.customDIS))
+                    if model.customDIS?.isF2ZLighting == true, let reason = model.writeRestriction(.customDIS) {
+                        Text(reason).font(.footnote).foregroundStyle(.orange)
+                    }
                 }
             } else {
                 HStack(spacing: 10) {
@@ -581,7 +602,10 @@ struct RootView: View {
                             .font(.caption)
                             .foregroundColor(firmware.containerChecked ? .secondary : .orange)
                     }
-                    if let error = firmwareImportError, error.target == target {
+                    if let config = firmware?.f2zLighting {
+                        Text("\(config.summary) · \(config.displayNote)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if firmware == nil, let error = firmwareImportError, error.target == target {
                         Text(error.message)
                             .font(.caption)
                             .foregroundStyle(.red)
