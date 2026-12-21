@@ -98,6 +98,123 @@ final class TftWiFiOtaTransferTests: XCTestCase {
         XCTAssertEqual(run.digest, reference.digest, "the frames on the wire are the same")
     }
 
+    // MARK: - 仅在 TFT 数据传输期间允许停止
+
+    private func assertStopped(_ task: Task<Void, Error>, pipe: PipeConnection, dash: TftMockDash,
+                               file: StaticString = #filePath, line: UInt = #line) async {
+        do {
+            try await task.value
+            XCTFail("停止后不应报告写入完成", file: file, line: line)
+        } catch {
+            XCTAssertTrue(error is CancellationError, error.localizedDescription, file: file, line: line)
+        }
+        XCTAssertEqual(pipe.openedCount, 1, file: file, line: line)
+        XCTAssertTrue(pipe.closedByClient, file: file, line: line)
+        XCTAssertEqual(dash.beginCount, 1, file: file, line: line)
+        XCTAssertTrue(pipe.receivedFrames.allSatisfy {
+            [TftWiFiOta.cmdIapBegin, TftWiFiOta.cmdIapWrite].contains(Hex.data($0).u8(5))
+        }, "停止后不能发送校验、重启或其他命令", file: file, line: line)
+        XCTAssertFalse(dash.verified, file: file, line: line)
+        XCTAssertFalse(dash.installed, file: file, line: line)
+    }
+
+    func testStopAfterBeginPreventsFirstWrite() async {
+        let dash = TftMockDash()
+        let pipe = PipeConnection(dash: dash)
+        let task = Task {
+            try await TftWiFiOTAClient(makeConnection: { _ in pipe }).write(
+                firmware: Reference.firmware(count: 1024), host: "192.168.1.1",
+                onTransferStart: {
+                    XCTAssertEqual(dash.beginCount, 1)
+                    withUnsafeCurrentTask { $0?.cancel() }
+                },
+                onFinalizing: { XCTFail("停止后不能进入校验") },
+                onStage: { _ in }, onProgress: { _, _, _ in XCTFail("未发送数据") })
+        }
+        await assertStopped(task, pipe: pipe, dash: dash)
+        XCTAssertEqual(pipe.receivedFrames.count, 1)
+    }
+
+    func testStopDuringWindowPreventsNextBatch() async {
+        let dash = TftMockDash()
+        let pipe = PipeConnection(dash: dash)
+        pipe.transformResponses = { frame, responses in
+            if frame.u8(5) == TftWiFiOta.cmdIapWrite, frame.u8(6) == 3 {
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+            return responses
+        }
+        let task = Task {
+            try await TftWiFiOTAClient.transfer(firmware: Reference.firmware(count: 20000), connection: pipe)
+        }
+        await assertStopped(task, pipe: pipe, dash: dash)
+        XCTAssertEqual(dash.stream.count, 4 * TftWiFiOta.packetSize)
+    }
+
+    func testStopWhileWaitingForWriteAckDoesNotRetry() async {
+        let dash = TftMockDash(window: 4)
+        let pipe = PipeConnection(dash: dash)
+        let waiting = expectation(description: "已发一窗，不返回确认")
+        pipe.transformResponses = { frame, responses in
+            guard frame.u8(5) == TftWiFiOta.cmdIapWrite else { return responses }
+            if !responses.isEmpty { waiting.fulfill() }
+            return []
+        }
+        let task = Task {
+            try await TftWiFiOTAClient.transfer(firmware: Reference.firmware(count: 1024), connection: pipe)
+        }
+        await fulfillment(of: [waiting], timeout: 2)
+        task.cancel()
+        await assertStopped(task, pipe: pipe, dash: dash)
+        XCTAssertEqual(dash.stream.count, 4 * TftWiFiOta.packetSize)
+    }
+
+    func testStopAtLastBoundaryStillBlocksVerification() async {
+        let dash = TftMockDash()
+        let pipe = PipeConnection(dash: dash)
+        let events = TftWiFiOTAClient.Events(onFinalizing: { withUnsafeCurrentTask { $0?.cancel() } })
+        let task = Task {
+            try await TftWiFiOTAClient.transfer(firmware: Reference.firmware(count: 1024),
+                                                connection: pipe, events: events)
+        }
+        await assertStopped(task, pipe: pipe, dash: dash)
+        XCTAssertEqual(dash.stream.count, 1024)
+    }
+
+    @MainActor
+    func testLateCancellationAfterVerifyStartedDoesNotInterruptReset() async throws {
+        let dash = TftMockDash()
+        let pipe = PipeConnection(dash: dash)
+        let firmware = Reference.firmware(count: 1024)
+        var task: Task<Void, Error>!
+        var canStop = false
+        let events = TftWiFiOTAClient.Events(onTransferStart: { canStop = true }, onFinalizing: {
+            XCTAssertTrue(canStop)
+            canStop = false
+        })
+        pipe.transformResponses = { frame, responses in
+            if frame.u8(5) == TftWiFiOta.cmdIapCrc {
+                XCTAssertFalse(canStop)
+                task.cancel()
+            }
+            return responses
+        }
+        task = Task {
+            try await TftWiFiOTAClient.transfer(firmware: firmware, connection: pipe, events: events)
+        }
+        try await task.value
+        XCTAssertTrue(task.isCancelled)
+        assertDelivered(firmware, to: dash, "校验开始后应等重启请求发送完成")
+    }
+
+    func testNoRemainingPacketsDoNotOfferStop() async throws {
+        var finished = false
+        try await TftPacketTransfer.run(
+            hasPackets: false, onTransferStart: { XCTFail("断点已到末尾") },
+            onFinalizing: { finished = true }, onCancel: { XCTFail("不应中止") }, sendPackets: {})
+        XCTAssertTrue(finished)
+    }
+
     // MARK: - 故障
 
     func testOneLostPacketIsResentOnce() async throws {

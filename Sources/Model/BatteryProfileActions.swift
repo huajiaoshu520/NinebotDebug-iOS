@@ -6,37 +6,43 @@ extension AppModel {
         performBatteryOperation("正在读取电池档位…", session: session) {
             self.batteryProfile.invalidateReading()
             let profile = try await self.fetchBatteryProfile(session, connection: session.generation)
+            let readings = try await self.readBatteryRegisters(BfgRegister.allCases, session: session)
             guard self.vehicleSession == session else { throw CancellationError() }
-            self.batteryProfile.record(profile, for: session)
-            return "当前电池档位为 \(profile.label)"
+            self.batteryProfile.record(profile, readings: readings, for: session)
+            return "当前档位 \(profile.label)，\(self.batteryProfile.mode.rawValue)"
         }
     }
 
-    func requestBatteryProfileWrite(restore: Bool) {
-        guard isOperationIdle, selfTestOK == true, let session = vehicleSession,
-              let current = batteryProfile.current,
-              let target = batteryProfile.target(for: session, restore: restore) else { return }
-        let action = restore ? "恢复" : "写入"
-        let selection = batteryProfile
-        confirm = ConfirmState(
-            title: "\(action)电池容量档",
-            message: "车辆 \(session.serial)\n当前 \(current.label)\n目标 \(target.label)\n\n"
-                + "请核对电池铭牌的标称电压和容量。设置不符会影响电量、续航和充电指示。备份仅在本次连接内有效。",
-            confirmLabel: "确认\(action)",
-            destructive: true,
-            onConfirm: { [weak self] in
-                guard let self else { return }
-                guard self.vehicleSession == session, self.isOperationIdle, self.selfTestOK == true,
-                      self.batteryProfile == selection else {
-                    self.alert = AlertState(title: "未\(action)电池档位", message: "连接、档位或操作状态已改变。请重新读取并确认。")
-                    return
-                }
-                self.performBatteryOperation("正在核对车辆电量和原档位…", session: session) {
-                    try await self.applyBatteryProfile(target, session: session)
-                    return "电池档位已\(action)并回读确认，当前为 \(target.label)"
-                }
-            }
-        )
+    func confirmBatteryProfileWrite(_ request: BatteryProfileConfirmation) {
+        let session = request.session
+        guard vehicleSession == session, isOperationIdle, selfTestOK == true,
+              batteryProfile == request.selection,
+              batteryProfile.target(for: session, restore: request.restore) == request.target else {
+            alert = AlertState(title: "未\(request.action)电池档位", message: "连接、档位或操作状态已改变。请重新读取并确认。")
+            return
+        }
+        performBatteryOperation("正在核对车辆电量和原档位…", session: session) {
+            try await self.applyBatteryProfile(request, session: session)
+            return "电池档位已\(request.action)并回读确认，当前为 \(request.target.label)"
+        }
+    }
+
+    /// 扩展寄存器可能不受支持。只允许同一认证会话继续，读取失败要清除旧值。
+    private func readBatteryRegisters(_ registers: [BfgRegister], session: VehicleSession,
+                                      updating previous: BfgReadings = BfgReadings()) async throws -> BfgReadings {
+        var readings = previous
+        for register in registers {
+            guard vehicleSession == session else { throw CancellationError() }
+            try Task.checkCancellation()
+            let reply = try? await client.sendDiagnostic(
+                register.request, session: session, expectedConnection: session.generation,
+                timeout: register.timeout, matches: { register.value(in: $0) != nil }
+            )
+            guard vehicleSession == session else { throw CancellationError() }
+            try Task.checkCancellation()
+            readings.values[register] = reply.flatMap { register.value(in: $0) }
+        }
+        return readings
     }
 
     private func performBatteryOperation(
@@ -75,8 +81,10 @@ extension AppModel {
         return try BfgProfileProtocol.decode(reply)
     }
 
-    private func applyBatteryProfile(_ target: BfgProfile, session: VehicleSession) async throws {
+    private func applyBatteryProfile(_ request: BatteryProfileConfirmation, session: VehicleSession) async throws {
+        let target = request.target
         guard vehicleSession == session else { throw CancellationError() }
+        let refreshed = try await readBatteryRegisters([.soc], session: session)
         let reading = try await client.readVehicleBattery(for: session.deviceID, expectedConnection: session.generation)
         let percentage: Int
         do {
@@ -88,8 +96,13 @@ extension AppModel {
         }
         let connection = reading.connection
         let actual = try await fetchBatteryProfile(session, connection: connection)
-        guard vehicleSession == session else { throw CancellationError() }
-        try batteryProfile.prepareWrite(actual: actual, session: session, connection: connection)
+        guard vehicleSession == session, selfTestOK == true,
+              batteryProfile.current == request.current,
+              batteryProfile.target(for: session, restore: request.restore) == target else {
+            throw BLEError.message("车辆或档位已改变，请重新读取。")
+        }
+        let previous = batteryProfile.readings
+        try batteryProfile.prepareWrite(actual: actual, soc: refreshed.soc, session: session, connection: connection)
         appendLog("[BFG] 电量 \(percentage)%，原档位 \(actual.label)，目标 \(target.label)")
         batteryProfile.activity = "正在写入电池档位…"
         do {
@@ -102,24 +115,36 @@ extension AppModel {
             appendLog("[BFG] 写入回执未确认，仅读取当前档位。\(error.localizedDescription)")
         }
 
-        // 丢失应答也只能回读，不重复发送写入。计量模块更新可能晚于写入应答。
+        // 即使写入应答丢失也不重发，只回读确认。
         guard vehicleSession == session else { throw CancellationError() }
         batteryProfile.activity = "正在回读电池档位…"
-        let readback: BfgProfile
-        do {
-            try await Task.sleep(nanoseconds: 150_000_000)
-            var observed = try await fetchBatteryProfile(session, connection: connection)
-            // 慢速计量模块可能延迟应用设置，等待读回新值期间绝不重发写入。
-            for delay in [500, 1750] {
-                guard observed == actual, observed != target else { break }
-                try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000)
-                observed = try await fetchBatteryProfile(session, connection: connection)
-            }
-            readback = observed
-        } catch {
-            throw BLEError.message("未能回读确认电池档位。请重新读取当前值，核对后再操作。\(error.localizedDescription)")
+        let readback = try await BatteryProfileReadback.poll(target: target) { attempt in
+            guard self.vehicleSession == session else { throw CancellationError() }
+            self.batteryProfile.activity = "正在回读电池档位（\(attempt)/4）…"
+            return try await self.fetchBatteryProfile(session, connection: connection)
         }
+        let readings = try await readBatteryRegisters([.soc, .capacity], session: session, updating: previous)
         guard vehicleSession == session else { throw CancellationError() }
-        try batteryProfile.verify(readback, target: target, session: session, connection: connection)
+        try batteryProfile.verify(readback, target: target, readings: readings, session: session, connection: connection)
+    }
+}
+
+enum BatteryProfileReadback {
+    @MainActor
+    static func poll(target: BfgProfile, sleep: (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) },
+                     read: (Int) async throws -> BfgProfile) async throws -> BfgProfile {
+        for attempt in 1...4 {
+            try await sleep(attempt == 1 ? 800_000_000 : 1_000_000_000)
+            try Task.checkCancellation()
+            do {
+                let observed = try await read(attempt)
+                if observed == target || attempt == 4 { return observed }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if attempt == 4 { break }
+            }
+        }
+        throw BLEError.message("未能回读确认电池档位。请重新读取当前值，核对后再操作。")
     }
 }

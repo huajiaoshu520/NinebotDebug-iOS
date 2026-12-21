@@ -79,6 +79,22 @@ final class FirmwareSelectionTests: XCTestCase {
     }
 
     @MainActor
+    func testSharedDisProfileIsSelectedFromVehicleIdentityAndCanBeOverridden() async {
+        let saved = UserDefaults.standard.string(forKey: "ninebot.profile")
+        addTeardownBlock { UserDefaults.standard.set(saved, forKey: "ninebot.profile") }
+        for code in ["N9DF", "N9DP"] {
+            UserDefaults.standard.set(FirmwareProfile.mmax2.rawValue, forKey: "ninebot.profile")
+            let model = vehicle(code, authenticated: false)
+            XCTAssertEqual(model.profile, .f90m)
+            XCTAssertNil(model.firmwareProfileWarning)
+            XCTAssertNotNil(model.writeRestriction(.disStock))
+            model.selectFirmwareProfile(.mmax2)
+            XCTAssertEqual(model.profile, .mmax2)
+            XCTAssertNotNil(model.firmwareProfileWarning)
+        }
+    }
+
+    @MainActor
     func testUnknownSerialCanConfirmF90mWithoutClaimingCompatibility() async throws {
         let model = vehicle("ZZZZ")
         model.selectFirmwareProfile(.f90m)
@@ -166,7 +182,7 @@ final class FirmwareSelectionTests: XCTestCase {
         XCTAssertFalse(model.busy)
         XCTAssertFalse(model.canRunMaintenance)
         model.diagnosticReply = "test"
-        model.batteryProfile.record(try XCTUnwrap(BfgProfile(raw: 0x52)), for: session)
+        model.batteryProfile.record(try XCTUnwrap(BfgProfile(raw: 0x52)), readings: BfgReadings(), for: session)
         model.client.onDisconnected?(session.deviceID, "test")
         model.client.onAuthenticated?(session.generation)
         confirmation.onConfirm()

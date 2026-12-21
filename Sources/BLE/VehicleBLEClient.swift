@@ -66,9 +66,6 @@ final class VehicleBLEClient: NSObject {
     private static let cmdWriteNoResponse = 3
     private static let disHandleRgb1Index = 142
     private static let disHandleRgb2Index = 157
-    private static let disIapLength = 128
-    private static let disIapFastLength = 224
-    private static let disFlashSectorSize = 4096
     private static let encryptedFrameOverhead = 13
     private static let tftIapLength = 128
     private static let tftPacketInterval: UInt64 = 10_000_000
@@ -205,7 +202,7 @@ final class VehicleBLEClient: NSObject {
                 ? "无过滤扫描未发现 BLE 广播，请缩短距离后重试"
                 : "没有扫描到九号车辆，请缩短距离后重试")
         } else if !unfiltered && hits.count == 1 {
-            emitStatus("已找到目标车辆：\(hits[0].name)")
+            emitStatus("已找到目标车辆：\(VehicleModelCatalog.visibleDeviceName(hits[0].name))")
         } else {
             emitStatus(unfiltered ? "无过滤扫描完成，请人工选择设备" : "扫描完成，请选择车辆")
         }
@@ -235,7 +232,7 @@ final class VehicleBLEClient: NSObject {
             self.deviceName = hit.name
             self.peripheral = hit.peripheral
             hit.peripheral.delegate = self
-            self.emitStatus("正在连接 \(hit.name)…")
+            self.emitStatus("正在连接 \(VehicleModelCatalog.visibleDeviceName(hit.name))…")
             self.central.connect(hit.peripheral, options: nil)
         }
     }
@@ -260,7 +257,7 @@ final class VehicleBLEClient: NSObject {
             self.deviceName = name
             self.peripheral = target
             target.delegate = self
-            self.emitStatus("正在直连上次的设备 \(name)…")
+            self.emitStatus("正在直连上次的设备 \(VehicleModelCatalog.visibleDeviceName(name))…")
             self.central.connect(target, options: nil)
         }
     }
@@ -960,14 +957,16 @@ final class VehicleBLEClient: NSObject {
 
     func writeDIS(
         firmware: Data,
+        profile: FirmwareProfile,
         expectedConnection: UUID,
+        onTransferStart: @escaping @MainActor () -> Void = {},
         onStage: @escaping (String) -> Void,
         onProgress: @escaping (Int, Int, Int) -> Void
     ) async throws {
         guard !firmware.isEmpty, let firmwareSize = UInt32(exactly: firmware.count) else {
             throw BLEError.message("DIS 固件大小无效")
         }
-        let (connection, chunkLength) = try await runOnQueue {
+        let (connection, plan) = try await runOnQueue {
             try self.requireFirmwareConnection(expectedConnection)
             guard let peripheral = self.peripheral, let tx = self.txCharacteristic else {
                 throw BLEError.message("车辆尚未完成 Encryption2 认证")
@@ -978,23 +977,20 @@ final class VehicleBLEClient: NSObject {
             let writeType: CBCharacteristicWriteType = tx.properties.contains(.writeWithoutResponse)
                 ? .withoutResponse : .withResponse
             let writeLimit = peripheral.maximumWriteValueLength(for: writeType)
-            guard writeLimit >= Self.disIapLength + Self.encryptedFrameOverhead else {
+            guard let plan = DisOtaPlan(
+                firmware: firmware, profile: profile, serial: self.identity?.serial,
+                payloadLimit: writeLimit - Self.encryptedFrameOverhead, withoutResponse: writeType == .withoutResponse
+            ) else {
                 throw BLEError.message("当前蓝牙连接无法发送 128 字节 DIS 固件分包")
             }
-            // Only write without response exposes the limit of a single ATT packet.
-            let fast = writeType == .withoutResponse
-                && writeLimit >= Self.disIapFastLength + Self.encryptedFrameOverhead
             self.busy = true
-            return (self.connectionID, fast ? Self.disIapFastLength : Self.disIapLength)
+            return (self.connectionID, plan)
         }
         defer { queue.sync { busy = false } }
 
         let checksum = ninebotIapChecksum(firmware)
-        let ranges = Self.disPacketRanges(firmwareLength: firmware.count, chunkLength: chunkLength)
-        let packetCount = ranges.count
-        let useFastChunks = chunkLength == Self.disIapFastLength
-        let mode = useFastChunks ? "224B 扇区对齐" : "128B 标准"
-        onStage("DIS OTA：\(mode)，IAP BEGIN，size=\(firmware.count)，packets=\(packetCount)")
+        let packetCount = plan.packetCount
+        onStage("DIS OTA：\(plan.mode)，IAP BEGIN，size=\(firmware.count)，packets=\(packetCount)")
 
         let begin = try await sendBoardIapAndWait(
             board: Self.disBoardId, command: Self.cmdIapBegin, index: 0,
@@ -1002,19 +998,15 @@ final class VehicleBLEClient: NSObject {
             timeout: 3, stage: "DIS IAP BEGIN", minimumAckIndex: -1, expectedConnection: connection
         )
         try Self.requireIapSuccess(begin, stage: "DIS IAP BEGIN")
+        await onTransferStart()
 
         var retry = 0
         var packetIndex = 0
         while packetIndex < packetCount {
-            let range = ranges[packetIndex]
-            var chunk = firmware.slice(range.lowerBound, range.upperBound)
-            if !useFastChunks, chunk.count < Self.disIapLength {
-                chunk.append(Data(repeating: 0, count: Self.disIapLength - chunk.count))
-            }
             let response = try await sendBoardIapAndWait(
                 board: Self.disBoardId, command: Self.cmdIapWrite, index: packetIndex & 0xFF,
-                data: chunk, timeout: 5,
-                stage: "DIS IAP WRITE \(packetIndex)", minimumAckIndex: -1, expectedConnection: connection
+                data: plan.packet(packetIndex), timeout: 5,
+                stage: "DIS IAP WRITE \(packetIndex + 1)", minimumAckIndex: -1, expectedConnection: connection
             )
             let status = response.u8(6)
             if status == 5 && retry < 3 {
@@ -1023,7 +1015,7 @@ final class VehicleBLEClient: NSObject {
                 continue
             }
             if status != 0 {
-                throw BLEError.message("DIS IAP WRITE 失败，status=\(status)，packet=\(packetIndex)")
+                throw BLEError.message("DIS IAP WRITE 失败，status=\(status)，packet=\(packetIndex + 1)/\(packetCount)，index=\(packetIndex)")
             }
             retry = 0
             packetIndex += 1
@@ -1053,21 +1045,11 @@ final class VehicleBLEClient: NSObject {
         onStage("DIS OTA 完成；若蓝牙断开，等待仪表重启")
     }
 
-    private static func disPacketRanges(firmwareLength: Int, chunkLength: Int) -> [Range<Int>] {
-        var ranges: [Range<Int>] = []
-        var offset = 0
-        while offset < firmwareLength {
-            let sectorRemaining = disFlashSectorSize - offset % disFlashSectorSize
-            let length = min(chunkLength, sectorRemaining, firmwareLength - offset)
-            ranges.append(offset..<(offset + length))
-            offset += length
-        }
-        return ranges
-    }
-
     func writeTFT(
         firmware: Data,
         expectedConnection: UUID,
+        onTransferStart: @escaping @MainActor () -> Void = {},
+        onFinalizing: @escaping @MainActor () -> Void = {},
         onStage: @escaping (String) -> Void,
         onProgress: @escaping (Int, Int, Int) -> Void
     ) async throws {
@@ -1088,6 +1070,7 @@ final class VehicleBLEClient: NSObject {
         beginData.append(md5(firmware))
         onStage("TFT OTA：trans_mode=5，IAP BEGIN，size=\(firmware.count)")
 
+        try Task.checkCancellation()
         let begin = try await sendBoardIapAndWait(
             board: Self.tftBoardId, command: Self.cmdIapBegin, index: 0,
             data: beginData, timeout: 5, stage: "TFT IAP BEGIN", minimumAckIndex: -1,
@@ -1104,14 +1087,43 @@ final class VehicleBLEClient: NSObject {
         }
 
         let packetCount = (firmware.count + Self.tftIapLength - 1) / Self.tftIapLength
-        var packetIndex = resumeIndex > 0 ? resumeIndex + 1 : 0
+        let packetIndex = resumeIndex > 0 ? resumeIndex + 1 : 0
         guard packetIndex >= 0, packetIndex <= packetCount else {
             throw BLEError.message("TFT 断点索引非法：\(resumeIndex)/\(packetCount)")
         }
         onStage("TFT IAP BEGIN 成功；responsePackCount=\(responsePacketCount)，resumeIndex=\(resumeIndex)，共 \(packetCount) 包")
 
+        try await TftPacketTransfer.run(
+            hasPackets: packetIndex < packetCount,
+            onTransferStart: onTransferStart, onFinalizing: onFinalizing,
+            onCancel: {
+                // 只结束本次蓝牙连接，清掉排队的包和等待中的请求，隔离迟到的应答。
+                self.queue.async {
+                    guard self.busy, self.connectionID == expectedConnection else { return }
+                    self.teardown(reason: "已停止 TFT 写入，请重新连接并认证")
+                }
+            }
+        ) {
+            try await writeTFTPackets(firmware: firmware, expectedConnection: expectedConnection,
+                                      startingPacket: packetIndex, packetCount: packetCount,
+                                      newProtocol: newProtocol, responsePacketCount: responsePacketCount,
+                                      onStage: onStage, onProgress: onProgress)
+        }
+
+        // 与 Wi-Fi 一样，校验和重启要完整等待结果。
+        try await Task {
+            try await self.finalizeTFT(checksum: checksum, expectedConnection: expectedConnection,
+                                       packetCount: packetCount, onStage: onStage, onProgress: onProgress)
+        }.value
+    }
+
+    private func writeTFTPackets(firmware: Data, expectedConnection: UUID, startingPacket: Int, packetCount: Int,
+                                 newProtocol: Bool, responsePacketCount: Int, onStage: (String) -> Void,
+                                 onProgress: (Int, Int, Int) -> Void) async throws {
+        var packetIndex = startingPacket
         var retry = 0
         while packetIndex < packetCount {
+            try Task.checkCancellation()
             let offset = packetIndex * Self.tftIapLength
             let length = min(Self.tftIapLength, firmware.count - offset)
             let chunk = firmware.slice(offset, offset + length)
@@ -1148,9 +1160,10 @@ final class VehicleBLEClient: NSObject {
                                                   index: indexField & 0xFF, data: chunk)
                     )
                 }
-                await drainWrites()
+                try await drainTFTWrites()
             }
 
+            try Task.checkCancellation()
             if ackStatus == 5 && retry < 3 {
                 retry += 1
                 packetIndex = (acknowledgedIndex >= 0 && acknowledgedIndex < packetCount)
@@ -1171,7 +1184,10 @@ final class VehicleBLEClient: NSObject {
                 try await Task.sleep(nanoseconds: Self.tftPacketInterval)
             }
         }
+    }
 
+    private func finalizeTFT(checksum: UInt32, expectedConnection: UUID, packetCount: Int,
+                             onStage: (String) -> Void, onProgress: (Int, Int, Int) -> Void) async throws {
         onStage(String(format: "TFT 分包完成，发送 IAP CRC 0x%08X", checksum))
         let crcReply = try await sendBoardIapAndWait(
             board: Self.tftBoardId, command: Self.cmdIapCrc, index: 0,
@@ -1356,9 +1372,9 @@ final class VehicleBLEClient: NSObject {
         }
     }
 
-    private func drainWrites(limit: Int = 6) async {
+    private func drainTFTWrites(limit: Int = 6) async throws {
         while queue.sync(execute: { writeQueue.count }) > limit {
-            try? await Task.sleep(nanoseconds: 5_000_000)
+            try await Task.sleep(nanoseconds: 5_000_000)
         }
     }
 
@@ -1467,7 +1483,7 @@ extension VehicleBLEClient: CBCentralManagerDelegate, CBPeripheralDelegate {
            gapName != deviceName, VehicleModelCatalog.looksLikeSerial(gapName),
            VehicleModelCatalog.preferredName([deviceName, gapName]) == gapName {
             deviceName = gapName
-            emitLog("[BLE] 采用 GAP 名派生密钥：\(gapName)")
+            emitLog("[BLE] 采用 GAP 名派生密钥：\(VehicleModelCatalog.visibleDeviceName(gapName))")
         }
         emitStatus("蓝牙通道已连接，正在发现服务…")
         peripheral.discoverServices([Self.serviceNordic, Self.serviceNinebot])
@@ -1560,7 +1576,7 @@ extension VehicleBLEClient: CBCentralManagerDelegate, CBPeripheralDelegate {
             fail("没有拿到车辆广播名，无法派生 Encryption2 初始密钥。请在设备列表里长按手动输入 SN。")
             return
         }
-        emitLog("[BLE] 用于派生密钥的广播名: \(deviceName) (\(deviceName.count) 字符)")
+        emitLog("[BLE] 用于派生密钥的广播名: \(VehicleModelCatalog.visibleDeviceName(deviceName)) (\(deviceName.count) 字符)")
         do {
             encryption = try NinebotEncryption2(bluetoothName: deviceName)
         } catch {

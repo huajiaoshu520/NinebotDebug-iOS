@@ -130,7 +130,7 @@ struct ScanSheet: View {
                 if let label = hit.modelLabel {
                     Text(label).font(.subheadline.weight(.semibold))
                 }
-                Text(hit.name.isEmpty ? "(未命名)" : hit.name)
+                Text(hit.name.isEmpty ? "(未命名)" : VehicleModelCatalog.visibleDeviceName(hit.name))
                     .font(.caption.monospaced())
                     .foregroundStyle(hit.modelLabel == nil ? .primary : .secondary)
                 Text("\(hit.rssi) dBm · \(hit.shortIdentifier)")

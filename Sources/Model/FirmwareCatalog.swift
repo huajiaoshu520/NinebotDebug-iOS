@@ -14,11 +14,15 @@ enum FirmwareProfile: String, CaseIterable, Identifiable {
     case f2z110 = "F2z 110"
     case f2z110max = "F2z 110 Max"
     case nzmix = "NZMIX"
-    case f90m = "F90M / 老款 FZMix"
+    case f90m = "F90M / Fz110 / 老款 FZMix"
     case vzmix = "VZ MIX"
     case mz1_30 = "MZ1 30"
 
     var id: String { rawValue }
+
+    static func restoring(_ saved: String) -> FirmwareProfile? {
+        saved == "F90M / 老款 FZMix" ? .f90m : FirmwareProfile(rawValue: saved)
+    }
 
     var isMzMix: Bool { self == .mzmix2024 || self == .untested }
     var hasVoltageOptions: Bool { isMzMix }
@@ -40,7 +44,7 @@ enum FirmwareProfile: String, CaseIterable, Identifiable {
         case .f2z110: return "F2z 110 v865"
         case .f2z110max: return "F2z 110 Max v2401"
         case .nzmix: return "NZMIX DIS V1.3.14"
-        case .f90m: return "F90M DIS v2.5.11"
+        case .f90m: return "\(rawValue) DIS v2.5.11"
         case .vzmix: return "VZ MIX DIS v3.2.7"
         case .mz1_30: return "MZ1 30 DIS v2.0.4"
         }
@@ -66,7 +70,7 @@ enum FirmwareProfile: String, CaseIterable, Identifiable {
         case .nzmix:
             return "NZMIX 原厂包、Zeus 显示固件和第三方紫色爆闪固件均由用户提供。请核对 DIS 型号与版本，实车兼容性待验证。"
         case .f90m:
-            return "原厂包和第三方速度固件均为 DIS v2.5.11。请核对仪表板型号，尚未验证 FZ110 的兼容性。"
+            return "原厂包和第三方速度固件均为 DIS v2.5.11，采用 128 字节标准分包。尚未验证 FZ110 的实车兼容性，请核对仪表板型号和固件版本。"
         case .vzmix, .mz1_30:
             return "\(subtitle) 的原厂恢复包和修改包均由第三方用户上传。请手动核对车型、仪表板型号和版本，实车兼容性待验证。"
         default:
@@ -230,7 +234,7 @@ enum FirmwareCatalog {
 
     static let mzMixPowerPanel = FirmwareAsset(
         fileName: "TFT_Z019CYX25E8C8297_v341_practical_v19_4_blueEncrypt.bin",
-        sha256: "f18b363b4e31bec5e6acc3a830b90d7d8941900da47ac7914f30b1b695bedd76",
+        sha256: "3fe2124b494fe8e9a001c9b6fc512995f04c1e97057f73c4704e0db46cd1bed0",
         storage: .encryptedTFT,
         size: 1_812_784, label: "TFT v341 实用版 v19.4（配套 DIS v14 TFT R4）", thirdParty: false
     )
@@ -341,14 +345,14 @@ enum FirmwareCatalog {
         fileName: "F90M_DIS_v2_5_11_stock.bin",
         sha256: "f81b55eac73154d1d172dd04fd499adad5d2af99d95bb5639476117db5721e17",
         storage: .plainDIS(sha256: "197f56f701a15fd242031e18b0c829b640e6e97f484a795bcb25d4d8fe6cf667"),
-        size: 103_688, label: "F90M / 老款 FZMix DIS v2.5.11 原厂（用户提供）", thirdParty: false
+        size: 103_688, label: "\(FirmwareProfile.f90m.subtitle) 原厂（用户提供）", thirdParty: false
     )
 
     static let f90mSpeed = FirmwareAsset(
         fileName: "F90M_DIS_v2_5_11_speed.bin",
         sha256: "a55c25797249abb41282b1095c1d096d46562d8d8e8e663c3e4d99c56ea9a12c",
         storage: .plainDIS(sha256: "984ff4793011bc3033bc46e4097adf4b61338697dd3dbf376ac476c1743e683c"),
-        size: 103_688, label: "F90M / 老款 FZMix DIS v2.5.11 速度固件（第三方用户上传，未实车验证）", thirdParty: true
+        size: 103_688, label: "\(FirmwareProfile.f90m.subtitle) 速度固件（第三方用户上传，未实车验证）", thirdParty: true
     )
 
     // MARK: F2z 110 MAX（上游 2.7.0 / 2.7.1 新增）
@@ -644,7 +648,7 @@ enum FirmwareCatalog {
                               knownLabel: label, containerChecked: checked)
     }
 
-    // Android v2.8.5 rejects these three retired boot-animation packages on TFT import.
+    // Reject retired TFT images even if selected through the DIS importer.
     private static let retiredTFTHashes: Set<String> = [
         "118da1b5c89878569c3b4229da0189fb0aa76cfa2024732cd48f87e06ab3772b",
         "307c516bbffe4619661948175d943a4b8e32e494b2f229700e60fc4a478266c9",
@@ -652,7 +656,7 @@ enum FirmwareCatalog {
     ]
 
     static func externalFirmwareLabel(sha256: String, isTFT: Bool) throws -> String? {
-        if isTFT, retiredTFTHashes.contains(sha256) {
+        if retiredTFTHashes.contains(sha256) {
             throw BLEError.message("该开机动画固件已被禁用")
         }
         let assets = isTFT ? knownTFTAssets : knownDISAssets

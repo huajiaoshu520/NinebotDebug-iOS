@@ -18,6 +18,8 @@ enum VehicleModelCatalog {
         ("0KDK", "F2z110 MAX"),
         ("0MDA", "Cz90"),
         ("26DA", "Fz1 60"),
+        ("N9DP", "Fz110"),
+        ("N9DF", "F90M"),
         ("36DC", "FZ330"),
         ("36DB", "Fz3 110"),
         ("3QDB", "Fz5 110"),
@@ -62,6 +64,17 @@ enum VehicleModelCatalog {
         find(serial)?.displayName
     }
 
+    static func isF90mSerial(_ serial: String?) -> Bool {
+        find(serial)?.code == "N9DF"
+    }
+
+    /// 仅用于界面和日志，蓝牙连接与身份核对仍使用原名。
+    static func visibleDeviceName(_ name: String) -> String {
+        guard isF90mSerial(name) else { return name }
+        let serial = normalize(name)
+        return serial.count < 8 ? "****" : "****" + String(serial.suffix(4))
+    }
+
     /// 用于自动选择和提示。没有登记前缀的方案仍可手选。
     static func firmwareProfiles(for serial: String?) -> [FirmwareProfile] {
         switch normalize(serial).prefix(4) {
@@ -75,6 +88,7 @@ enum VehicleModelCatalog {
         case "1RDA", "1RDF": return [.mmax2]
         case "2VDA": return [.mmax110mk2]
         case "0KDK": return [.f2z110max]
+        case "N9DF", "N9DP": return [.f90m]
         default: return []
         }
     }
@@ -97,6 +111,7 @@ enum VehicleModelCatalog {
 
     static func scanLabel(_ serial: String?) -> String? {
         if let match = find(serial) {
+            if match.code == "N9DF" { return match.displayName }
             return "\(match.displayName) (\(match.code))"
         }
         guard looksLikeSerial(serial) else { return nil }

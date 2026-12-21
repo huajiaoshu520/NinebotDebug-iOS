@@ -34,7 +34,7 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
     }
 }
 
-enum TftWriteTransport: String, CaseIterable {
+enum TftWriteTransport: String, Codable, CaseIterable {
     case wifi = "Wi-Fi"
     case bluetooth = "蓝牙"
 
@@ -147,6 +147,12 @@ final class AppModel: ObservableObject {
     // 操作
     @Published var busy = false
     @Published private(set) var writingFirmware = false
+    @Published private(set) var interruptedWrite: FirmwareResume?
+    @Published private(set) var canStopTFT = false
+    private let resumeStore: FirmwareResumeStore?
+    private var transferRecord: FirmwareResume?
+    private var firmwareTask: Task<Void, Never>?
+    private var stopPromptID: UUID?
     private var verificationID = UUID()
     private var selfTestID = UUID()
     private static var passedSelfTest: ProtocolSelfTest.Result?
@@ -178,7 +184,8 @@ final class AppModel: ObservableObject {
 
     private let disclaimerKey = "ninebot.disclaimer.accepted.v1"
 
-    init(logStore: SessionLogStore? = nil) {
+    init(logStore: SessionLogStore? = nil, resumeStore: FirmwareResumeStore? = nil) {
+        self.resumeStore = resumeStore
         self.logStore = logStore
         let defaults = UserDefaults.standard
         let lastID = defaults.string(forKey: "ninebot.lastDeviceID").flatMap(UUID.init(uuidString:))
@@ -213,6 +220,7 @@ final class AppModel: ObservableObject {
             guard let self, self.connected, self.connectionGeneration == generation else { return }
             self.authenticated = true
             self.appendLog("[AUTH] Encryption2 认证成功")
+            self.refreshInterruptedWrite()
             self.startSessionTasks()
         }
         client.onDisconnected = { [weak self] id, reason in
@@ -241,7 +249,7 @@ final class AppModel: ObservableObject {
             appearance = mode
         }
         if let saved = UserDefaults.standard.string(forKey: "ninebot.profile"),
-           let value = FirmwareProfile(rawValue: saved) {
+           let value = FirmwareProfile.restoring(saved) {
             profile = value
         }
         refreshSavedKeys()
@@ -305,9 +313,9 @@ final class AppModel: ObservableObject {
         UserDefaults.standard.set(hit.id.uuidString, forKey: "ninebot.lastDeviceID")
         UserDefaults.standard.set(target.name, forKey: "ninebot.lastDeviceName")
         deviceTitle = VehicleModelCatalog.displayName(target.name) ?? (target.name.isEmpty ? "Ninebot 车辆" : target.name)
-        deviceMeta = "\(target.name) · 正在连接"
+        deviceMeta = "\(VehicleModelCatalog.visibleDeviceName(target.name)) · 正在连接"
         status = "正在连接…"
-        appendLog("[BLE] 连接 \(target.name) (\(target.shortIdentifier))")
+        appendLog("[BLE] 连接 \(VehicleModelCatalog.visibleDeviceName(target.name)) (\(target.shortIdentifier))")
         client.connect(target)
     }
 
@@ -332,6 +340,7 @@ final class AppModel: ObservableObject {
         tftHotspotRecovery = nil
         connected = false
         authenticated = false
+        interruptedWrite = nil
         identity = nil
         mz3SpeedDisplay = nil
         displayCapEnabled = nil
@@ -350,7 +359,7 @@ final class AppModel: ObservableObject {
         self.identity = identity
         connected = true
         hasSavedKey = connectedDeviceID.flatMap { keyStore.load(for: $0) } != nil
-        deviceMeta = "\(identity.serial) · \(identity.savedKey ? "车辆已保存密钥" : "车辆未保存密钥")"
+        deviceMeta = "\(VehicleModelCatalog.visibleDeviceName(identity.serial)) · \(identity.savedKey ? "车辆已保存密钥" : "车辆未保存密钥")"
         deviceTitle = VehicleModelCatalog.displayName(identity.serial)
             ?? VehicleModelCatalog.scanLabel(identity.serial) ?? "未知车型"
         autoSelectProfile(for: identity.serial)
@@ -367,7 +376,7 @@ final class AppModel: ObservableObject {
               target != profile else { return }
         profile = target
         persistProfile()
-        appendLog("[MODEL] 根据 SN 前缀 \(code) 自动切换方案：\(target.rawValue)")
+        appendLog("[MODEL] 根据 \(VehicleModelCatalog.scanLabel(serial) ?? String(code)) 自动切换方案：\(target.rawValue)")
     }
 
     // MARK: - 认证
@@ -660,6 +669,50 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private func refreshInterruptedWrite() {
+        interruptedWrite = vehicleSession.flatMap { resumeStore?.load(for: $0.serial) }
+    }
+
+    func dismissInterruptedWrite() {
+        guard isOperationIdle, let session = vehicleSession else { return }
+        resumeStore?.remove(for: session.serial)
+        interruptedWrite = nil
+    }
+
+    func reviewInterruptedWrite() {
+        guard isOperationIdle, confirm == nil, let session = vehicleSession,
+              let record = interruptedWrite, let target = record.profile,
+              resumeStore?.load(for: session.serial) == record else { return }
+        guard record.matches(customDIS: customDIS, customTFT: customTFT) else {
+            alert = AlertState(title: "请核对上次的固件", message: record.isCustom
+                ? "请重新选择上次的同一份 BIN。SHA-256 应为 \(record.sha256)。"
+                : "内置固件已变化。请忽略这条记录，重新选择并核对固件。")
+            return
+        }
+        // 继续仍须走原有的两次确认、车辆限制、固件校验及电量检查。
+        selectFirmwareProfile(target)
+        requestWrite(record.kind, transport: record.transport)
+    }
+
+    func confirmStopTFT() {
+        guard canStopTFT, let task = firmwareTask else { return }
+        alert = AlertState(title: "停止 TFT 写入？",
+                           message: "停止后请保持车辆供电，重新连接并认证，再核对同一份固件。中断升级可能导致仪表无法正常使用。",
+                           action: .init(label: "停止写入") { [weak self] in
+            guard let self, self.canStopTFT, self.firmwareTask == task else { return }
+            self.canStopTFT = false
+            self.stage = "正在停止 TFT 写入…"
+            task.cancel()
+        })
+        stopPromptID = alert?.id
+    }
+
+    private func closeStopPrompt() {
+        canStopTFT = false
+        if let stopPromptID, alert?.id == stopPromptID { alert = nil }
+        stopPromptID = nil
+    }
+
     func requestWrite(_ kind: WriteKind, transport: TftWriteTransport? = nil, manualHotspot: TftWiFiInfo? = nil) {
         guard validateWrite(kind) else { return }
         writeRequestID = UUID()
@@ -843,10 +896,14 @@ final class AppModel: ObservableObject {
         otaMsPerPacket = 0
         progressDetail = ""
         stage = "正在读取车辆电量…"
-        Task {
+        firmwareTask = Task { [self] in
             UIApplication.shared.isIdleTimerDisabled = true
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             defer {
+                closeStopPrompt()
+                firmwareTask = nil
+                transferRecord = nil
+                refreshInterruptedWrite()
                 writingFirmware = false
                 busy = false
                 UIApplication.shared.isIdleTimerDisabled = false
@@ -880,16 +937,27 @@ final class AppModel: ObservableObject {
                 }
                 let hash = importedHash ?? sha256Hex(firmware)
                 appendLog("[FW] \(kind.logTitle) size=\(firmware.count) sha256=\(hash.prefix(16))…")
+                let onTransferStart: @MainActor () -> Void = { [weak self] in
+                    guard let self else { return }
+                    let record = FirmwareResume(kind: kind, profile: selection.profile, transport: tftTransport, sha256: hash)
+                    self.transferRecord = record
+                    self.resumeStore?.save(record, for: writeSession.serial)
+                    self.canStopTFT = kind.isTFT
+                }
+                let onFinalizing: @MainActor () -> Void = { [weak self] in self?.closeStopPrompt() }
                 let onStage: (String) -> Void = { [weak self] text in
                     Task { @MainActor in
-                        guard let self, self.writingFirmware else { return }
+                        guard let self, self.writingFirmware, self.writeRequestID == selection.requestID else { return }
                         if self.stage != text { self.stage = text }
                         self.appendLog("[OTA] \(text)")
                     }
                 }
                 let onProgress: (Int, Int, Int) -> Void = { [weak self] percent, index, total in
                     Task { @MainActor in
-                        guard let self, self.writingFirmware else { return }
+                        guard let self, self.writingFirmware, self.writeRequestID == selection.requestID else { return }
+                        if self.transferRecord?.update(percent: percent) == true, let record = self.transferRecord {
+                            self.resumeStore?.save(record, for: writeSession.serial)
+                        }
                         let nextProgress = Double(percent) / 100
                         if self.progress != nextProgress { self.progress = nextProgress }
                         self.updateOTAETA(packetIndex: index, packetCount: total, percent: percent)
@@ -919,16 +987,21 @@ final class AppModel: ObservableObject {
                                 try await TftWiFiNetwork.verifyCurrentHotspot(hotspot)
                                 try await self.checkFirmwareWriteBattery(kind, selection: selection, expectedConnection: connection)
                             },
-                            onBegin: { wifiPreparing = false }, onStage: onStage, onProgress: onProgress
+                            onBegin: { wifiPreparing = false },
+                            onTransferStart: onTransferStart, onFinalizing: onFinalizing,
+                            onStage: onStage, onProgress: onProgress
                         )
                     }
                 case .bluetooth:
                     try await client.writeTFT(firmware: firmware, expectedConnection: connection,
+                                              onTransferStart: onTransferStart, onFinalizing: onFinalizing,
                                               onStage: onStage, onProgress: onProgress)
                 case nil:
-                    try await client.writeDIS(firmware: firmware, expectedConnection: connection,
+                    try await client.writeDIS(firmware: firmware, profile: selection.profile,
+                                              expectedConnection: connection, onTransferStart: onTransferStart,
                                               onStage: onStage, onProgress: onProgress)
                 }
+                resumeStore?.remove(for: writeSession.serial)
                 mz3SpeedDisplay = nil
                 displayCapEnabled = nil
                 throttleLoaded = false
@@ -946,6 +1019,11 @@ final class AppModel: ObservableObject {
                 if displayRestore.schedule(after: writeSession, wasEnabled: restoreDisplay) {
                     appendLog("[F7] 刷写前表显修复已开启，同车重连并认证后将恢复")
                 }
+            } catch is CancellationError where Task.isCancelled && kind.isTFT {
+                stage = "已停止 TFT 写入"
+                progressDetail = ""
+                status = "请保持车辆供电，重新连接并认证后核对上次固件。"
+                appendLog("[OTA] 已按用户要求停止 TFT 写入，未继续校验或请求重启")
             } catch let batteryError as FirmwareWriteBattery.CheckError {
                 stage = "已阻止写入"
                 progressDetail = ""
@@ -1592,7 +1670,7 @@ final class AppModel: ObservableObject {
 
 // MARK: - 写入类型
 
-enum WriteKind: CaseIterable {
+enum WriteKind: String, Codable, CaseIterable {
     case disStock
     case disSpeed
     case nzmixPurpleStrobe

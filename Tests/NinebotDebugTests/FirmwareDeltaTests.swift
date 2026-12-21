@@ -43,7 +43,7 @@ final class FirmwareDeltaTests: XCTestCase {
         let dis = try FirmwareCatalog.load(FirmwareCatalog.lightingFirmwareV14)
         let tft = try FirmwareCatalog.load(FirmwareCatalog.mzMixPowerPanel)
         XCTAssertEqual(sha256Hex(dis), "77c36de59ecd2dcea6e660bf70fddbd4611982922536879fa5ba96feeff4fd5c")
-        XCTAssertEqual(sha256Hex(tft), "f18b363b4e31bec5e6acc3a830b90d7d8941900da47ac7914f30b1b695bedd76")
+        XCTAssertEqual(sha256Hex(tft), "3fe2124b494fe8e9a001c9b6fc512995f04c1e97057f73c4704e0db46cd1bed0")
         XCTAssertNil(FirmwareCatalog.readBundled("TFT_Z019CYX25E8C8297_v341_practical_v19_4_blueEncrypt.fw"))
     }
 

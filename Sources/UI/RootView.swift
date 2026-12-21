@@ -35,6 +35,9 @@ struct RootView: View {
                 }
                 connectionSection
                 authSection
+                if !model.writingFirmware, model.vehicleSession != nil, let record = model.interruptedWrite {
+                    interruptedWriteSection(record)
+                }
                 writeSection
                 if !model.stage.isEmpty {
                     progressSection
@@ -47,9 +50,14 @@ struct RootView: View {
                 if model.writingFirmware {
                     HStack {
                         ProgressView().scaleEffect(0.8)
-                        Text("正在写入固件，请保持 App 在前台")
+                        Text("固件写入中，请保持前台")
                         Spacer()
                         Text("\(Int(model.progress * 100))%").monospacedDigit()
+                        if model.canStopTFT {
+                            Button("停止写入", role: .destructive) { model.confirmStopTFT() }
+                                .buttonStyle(.bordered)
+                                .fixedSize()
+                        }
                     }
                     .font(.footnote.weight(.semibold))
                     .padding(.horizontal)
@@ -197,7 +205,7 @@ struct RootView: View {
             if model.connected {
                 LabeledRow("车辆", value: model.deviceTitle)
                 if let serial = model.identity?.serial {
-                    LabeledRow("序列号", value: serial)
+                    LabeledRow("序列号", value: VehicleModelCatalog.visibleDeviceName(serial))
                 }
                 LabeledRow("状态") {
                     Text(model.status)
@@ -1043,6 +1051,30 @@ struct RootView: View {
     }
 
     // MARK: - 进度
+
+    private func interruptedWriteSection(_ record: FirmwareResume) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("上次写入未完成 · 约 \(record.percent)%", systemImage: "exclamationmark.triangle")
+                    .font(.headline)
+                Text("\(record.profileName) · \(record.kind.logTitle) · \(record.transport?.rawValue ?? "蓝牙")")
+                Text(record.kind.isTFT ? "由仪表确认是否有可用断点。没有断点时会从头传输。" : "DIS 将从第一包重新传输。")
+                    .foregroundStyle(.secondary)
+                if record.isCustom {
+                    Text("请选用相同文件，SHA-256 前缀 \(record.sha256.prefix(16))。")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .font(.subheadline)
+            HStack {
+                Button("核对并继续") { model.reviewInterruptedWrite() }
+                Spacer()
+                Button("忽略记录") { model.dismissInterruptedWrite() }
+            }
+            .buttonStyle(.borderless)
+            .disabled(!model.isOperationIdle)
+        }
+    }
 
     private var progressSection: some View {
         Section {

@@ -51,6 +51,8 @@ struct TftWiFiOTAClient {
         var validateConnection: () async throws -> Void = {}
         /// 连上车机之后调用一次（发 IAP BEGIN 之前）
         var onConnected: () -> Void = {}
+        var onTransferStart: @MainActor () -> Void = {}
+        var onFinalizing: @MainActor () -> Void = {}
     }
 
     /// 对外的入口：校验地址，连仪表的 16868 端口，跑 transfer。错误信息直接给用户看。
@@ -59,12 +61,16 @@ struct TftWiFiOTAClient {
         host: String,
         validateConnection: @escaping () async throws -> Void = {},
         onBegin: @escaping () -> Void = {},
+        onTransferStart: @escaping @MainActor () -> Void = {},
+        onFinalizing: @escaping @MainActor () -> Void = {},
         onStage: @escaping (String) -> Void,
         onProgress: @escaping (Int, Int, Int) -> Void
     ) async throws {
         var events = Events(onStage: onStage, onProgress: onProgress)
         events.validateConnection = validateConnection
         events.onConnected = onBegin
+        events.onTransferStart = onTransferStart
+        events.onFinalizing = onFinalizing
         try await Self.transfer(firmware: firmware, openConnection: {
             try await openInstrumentConnection(host: host, onStage: onStage)
         }, events: events)
@@ -140,6 +146,7 @@ struct TftWiFiOTAClient {
         // 1. IAP BEGIN：payload = u32(大小) + 整个固件的 MD5
         var beginPayload = Data.le32(firmwareSize)
         beginPayload.append(md5(firmware))
+        try Task.checkCancellation()
         let begin = try await exchange(TftWiFiOta.request(command: TftWiFiOta.cmdIapBegin, index: 0, payload: beginPayload),
                                        timeout: timing.beginTimeout, stage: "TFT Wi-Fi IAP BEGIN",
                                        connection: connection, stream: &stream, events: events)
@@ -147,17 +154,37 @@ struct TftWiFiOTAClient {
             throw BLEError.message("TFT Wi-Fi IAP BEGIN 被车机拒绝：\(TftWiFiOta.statusText(begin.status))")
         }
         let ack = TftBeginAck(payload: begin.payload)
-        var packetIndex = ack.resumeIndex >= 0 ? ack.resumeIndex + 1 : 0
+        let packetIndex = ack.resumeIndex >= 0 ? ack.resumeIndex + 1 : 0
         guard packetIndex >= 0, packetIndex <= packetCount else {
             throw BLEError.message("车机给出的断点位置非法：\(ack.resumeIndex)/\(packetCount)")
         }
         events.onStage("IAP BEGIN 成功；window=\(ack.window)，resume=\(ack.resumeIndex)，共 \(packetCount) 包"
                        + (ack.resumeIndex >= 0 ? "（车机保留了上次同一固件的断点，从第 \(packetIndex + 1) 包继续）" : ""))
 
+        try await TftPacketTransfer.run(
+            hasPackets: packetIndex < packetCount,
+            onTransferStart: events.onTransferStart, onFinalizing: events.onFinalizing,
+            onCancel: { connection.close() }
+        ) {
+            try await writePackets(firmware: firmware, startingPacket: packetIndex, packetCount: packetCount,
+                                   ack: ack, connection: connection, stream: &stream, timing: timing, events: events)
+        }
+
+        // 校验开始后不能再中止。独立任务保留校验应答等待和重启后的稳定时间。
+        try await Task { [stream] in
+            try await finalize(firmware: firmware, connection: connection, stream: stream, timing: timing, events: events)
+        }.value
+    }
+
+    private static func writePackets(firmware: Data, startingPacket: Int, packetCount: Int,
+                                     ack: TftBeginAck, connection: TftTcpConnection, stream: inout TftResponseStream,
+                                     timing: Timing, events: Events) async throws {
         // 2. IAP WRITE：一个窗口一个确认。序号字段 = 序号 % window；窗口最后一包或最后一包才应答
+        var packetIndex = startingPacket
         var resends = 0
         var loggedAlternateIndex = false
         while packetIndex < packetCount {
+            try Task.checkCancellation()
             let window = ack.window
             // 窗口按「序号字段 = 序号 % window」划分（车机在序号字段 == window-1 或最后一包时才应答）。
             // 断点续传的起点不在窗口边界上：从 101 续传时车机会在 127 处先应答一次，
@@ -172,6 +199,7 @@ struct TftWiFiOTAClient {
                 events.onTrace("c", Hex.string(frame))
                 batch.append(frame)
                 if (index - packetIndex + 1) % timing.packetsPerSend == 0 || index == windowEnd {
+                    try Task.checkCancellation()
                     try await connection.send(batch)
                     batch.removeAll(keepingCapacity: true)
                 }
@@ -212,6 +240,7 @@ struct TftWiFiOTAClient {
                         + "packet=\(windowEnd)")
                 }
             }
+            try Task.checkCancellation()
             if let from = resendFrom {
                 guard resends < timing.maxResends else {
                     throw BLEError.message("车机连续 \(timing.maxResends) 次要求重传，放弃（最后要从第 \(from + 1) 包重发）")
@@ -228,7 +257,12 @@ struct TftWiFiOTAClient {
 
         // 兼容不带序号的旧应答：先处理已经收到的旧帧。
         try await drain(connection, stream: &stream, events: events)
+    }
 
+    private static func finalize(firmware: Data, connection: TftTcpConnection, stream: TftResponseStream,
+                                 timing: Timing, events: Events) async throws {
+        var stream = stream
+        let packetCount = (firmware.count + TftWiFiOta.packetSize - 1) / TftWiFiOta.packetSize
         // 3. IAP VERIFY（固件里的命令名叫 CRC）：车机对收到的全部内容算 MD5，与 BEGIN 里的一致才通过
         events.onStage(String(format: "传输完成，车机校验固件（IAP CRC 0x%08X）…", ninebotIapChecksum(firmware)))
         let verify = try await exchange(TftWiFiOta.request(command: TftWiFiOta.cmdIapCrc, index: 0,

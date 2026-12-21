@@ -208,7 +208,7 @@ struct SavedKeysView: View {
             ForEach(model.savedKeys) { key in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
-                        Text(key.name.isEmpty ? "未知车型" : key.name)
+                        Text(key.name.isEmpty ? "未知车型" : VehicleModelCatalog.visibleDeviceName(key.name))
                             .font(.subheadline.weight(.semibold))
                         if key.legacy {
                             Text("旧格式")
@@ -217,7 +217,7 @@ struct SavedKeysView: View {
                         }
                         Spacer()
                     }
-                    Text(key.serial.isEmpty ? key.id.uuidString : key.serial)
+                    Text(key.serial.isEmpty ? key.id.uuidString : VehicleModelCatalog.visibleDeviceName(key.serial))
                         .font(.caption2.monospaced())
                         .foregroundStyle(.secondary)
                     if let saved = key.savedAt {
