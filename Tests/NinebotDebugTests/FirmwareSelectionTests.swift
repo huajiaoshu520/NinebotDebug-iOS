@@ -4,6 +4,34 @@ import XCTest
 
 final class FirmwareSelectionTests: XCTestCase {
     @MainActor
+    func testManualHotspotRetryShowsTargetTwiceAndDoesNotCarryOver() async throws {
+        let model = vehicle("1RDA")
+        let info = TftWiFiInfo(ssid: "DIRECT-test", passphrase: "test-only-password", host: "192.168.1.1")
+        let manual = ManualTftHotspot(info: info, verification: .userConfirmedSSID)
+        model.requestWrite(.mmax2TftReference, transport: .wifi, manualHotspot: manual)
+        let first = try XCTUnwrap(model.confirm)
+        XCTAssertTrue(first.message.contains(info.ssid))
+        XCTAssertFalse(first.message.contains(info.passphrase))
+        let second = expectation(description: "手动核对后仍需二次确认")
+        let subscription = model.$confirm.compactMap { $0 }.filter { $0.title == "二次确认" }
+            .sink { _ in second.fulfill() }
+        first.onConfirm()
+        await fulfillment(of: [second], timeout: 3)
+        subscription.cancel()
+        let last = try XCTUnwrap(model.confirm)
+        XCTAssertTrue(last.message.contains(info.ssid))
+        XCTAssertFalse(last.message.contains(info.passphrase))
+        XCTAssertTrue(last.confirmLabel.contains("Wi-Fi"))
+        XCTAssertFalse(model.busy)
+
+        model.confirm = nil
+        model.requestWrite(.mmax2TftReference, transport: .wifi)
+        let next = try XCTUnwrap(model.confirm)
+        XCTAssertFalse(next.message.contains(info.ssid))
+        XCTAssertFalse(model.busy)
+    }
+
+    @MainActor
     func testImportedMMAX2ReferencesKeepVehicleAndBoardChecks() async {
         let eligible = vehicle("1RDA")
         let other = vehicle("0WDA")
