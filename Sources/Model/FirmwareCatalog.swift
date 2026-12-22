@@ -1,4 +1,5 @@
 import Foundation
+import zlib
 
 enum FirmwareProfile: String, CaseIterable, Identifiable {
     case mzmix2024 = "MZMIX2024"
@@ -86,6 +87,7 @@ struct CustomFirmware {
     let knownLabel: String?
     let containerChecked: Bool
     var f2zLighting: F2ZLightingConfig? = nil
+    var isWorkshopTFT = false
 
     var isF2ZLighting: Bool {
         f2zLighting != nil || sha256 == F2ZLightingGenerator.defaultHash ||
@@ -99,7 +101,7 @@ struct CustomFirmware {
     }
 
     var isMzMixTheme: Bool {
-        FirmwareCatalog.mzMixThemes.contains { $0.sha256 == sha256 }
+        isWorkshopTFT || FirmwareCatalog.mzMixThemes.contains { $0.sha256 == sha256 }
     }
 
     var isMMAX2Reference: Bool {
@@ -264,6 +266,21 @@ enum FirmwareCatalog {
         size: 1_813_736, label: "TFT 明日香 R4（含菜单，第三方用户上传）", thirdParty: true
     )
 
+    // 两份新模板仅作为工坊素材，不增加直接写入操作。
+    static let mzMixTftCustomEva01 = FirmwareAsset(
+        fileName: "custom_eva01.bin",
+        sha256: "185021b0b4e17d34af0ae66bec0209c285cd96ee1cb6b81639d54e288ce94771",
+        storage: .encryptedTFT,
+        size: 1_813_736, label: "自定义主题 · 初号机模板（Menu8，第三方用户上传）", thirdParty: true
+    )
+
+    static let mzMixTftCustomGreen = FirmwareAsset(
+        fileName: "custom_green.bin",
+        sha256: "c24f524b45b2cc4080b493b27b3950932a3a908a8f634c689ae7010d9e3d43c3",
+        storage: .encryptedTFT,
+        size: 1_813_736, label: "自定义主题 · 绿色模板（Menu8，第三方用户上传）", thirdParty: true
+    )
+
     static let mzMixTftChiren = FirmwareAsset(
         fileName: "TFT_MZMIX24_v341_Unit02_EVA02_R4_NOS50_BLE_200ms_Chiren_blueEncrypt.bin",
         sha256: "f261703b9b1049f93e38f4b1e896b4f7c94a819958dea03bf25c6ad277ddddc6",
@@ -271,6 +288,7 @@ enum FirmwareCatalog {
         size: 1_813_736, label: "TFT 赤刃（含菜单，第三方用户上传）", thirdParty: true
     )
 
+    static let workshopTemplates = [mzMixTftEva02, mzMixTftCustomEva01, mzMixTftChiren, mzMixTftCustomGreen]
     static let mzMixThemes = [mzMixTftEva01, mzMixTftEva02, mzMixTftChiren]
     static let mzMixThemeWarning = "第三方主题仅适用于 MZMIX2024（0WDA）的 TFT v341。请先核对屏幕型号和固件版本。未经过实车验证，写错可能导致仪表无法启动。"
 
@@ -663,10 +681,20 @@ enum FirmwareCatalog {
     }
 
     static func loadExternal(url: URL, isTFT: Bool) throws -> CustomFirmware {
-        let data = try Data(contentsOf: url)
+        try loadExternal(data: Data(contentsOf: url), name: url.lastPathComponent, isTFT: isTFT)
+    }
+
+    static func loadExternal(data: Data, name: String, isTFT: Bool) throws -> CustomFirmware {
         guard !data.isEmpty else { throw BLEError.message("固件文件为空") }
         let sha256 = sha256Hex(data)
+        guard !matchesWorkshopTFT(data),
+              sha256 != mzMixTftCustomEva01.sha256, sha256 != mzMixTftCustomGreen.sha256,
+              !data.starts(with: "U02O".utf8),
+              sha256 != "185f5b1861c8e3411ed07c4a3c08068298459847311af92e5bb09681e86c763c" else {
+            throw BLEError.message("工坊素材不能直接写入，请先在主题工坊生成 TFT 固件。")
+        }
         var label = try externalFirmwareLabel(sha256: sha256, isTFT: isTFT)
+        var isWorkshopTFT = false
         guard sha256 != F2ZLightingGenerator.baseHash, !F2ZLightingGenerator.hasLightingMarker(data) else {
             throw BLEError.message("F2z 灯效底包不能直接写入，请先用灯效生成器生成 DIS 固件。")
         }
@@ -682,6 +710,15 @@ enum FirmwareCatalog {
                 throw BLEError.message("固件容器校验失败，文件可能损坏或格式不受支持，已拒绝导入。")
             }
             checked = true
+            isWorkshopTFT = matchesWorkshopTFT(plain)
+            if isWorkshopTFT {
+                guard isTFT else { throw BLEError.message("MZMIX2024 主题仅用于 TFT，不能导入 DIS。") }
+                guard plain.count == 1_813_732 || sha256 == mzMixTftEva01.sha256 else {
+                    throw BLEError.message("旧版工坊布局可能覆盖壁纸，请使用 Menu8 模板重新生成。")
+                }
+                try validateWorkshopImage(plain)
+                if label == nil { label = "MZMIX2024 · TFT v341 · 工坊主题（第三方）" }
+            }
             lighting = try F2ZLightingGenerator.recognize(plain)
             if lighting != nil {
                 guard !isTFT else { throw BLEError.message("F2z 110 Max 灯效包仅用于 DIS，不能导入 TFT。") }
@@ -690,11 +727,91 @@ enum FirmwareCatalog {
         } else {
             checked = false
         }
-        if F2ZLightingGenerator.looksLikePackage(url.lastPathComponent), lighting == nil {
+        if !isWorkshopTFT, name.lowercased().hasPrefix("tft_mzmix24_"),
+           name.localizedCaseInsensitiveContains("_workshop_") || name.localizedCaseInsensitiveContains("_overlay_") ||
+            (name.localizedCaseInsensitiveContains("_custom_") && name.localizedCaseInsensitiveContains("_menu8_")) {
+            throw BLEError.message("文件名标记为工坊主题，但内容与该版本不符，请重新生成。")
+        }
+        if F2ZLightingGenerator.looksLikePackage(name), lighting == nil {
             throw BLEError.message("文件名标记为 F2z 110 Max 灯效包，但内容未通过该版本的校验。")
         }
-        return CustomFirmware(name: url.lastPathComponent, data: data, sha256: sha256,
-                              knownLabel: label, containerChecked: checked, f2zLighting: lighting)
+        return CustomFirmware(name: name, data: data, sha256: sha256, knownLabel: label,
+                              containerChecked: checked, f2zLighting: lighting, isWorkshopTFT: isWorkshopTFT)
+    }
+
+    // 工坊输出会随壁纸、菜单和模式而改变。两类底包都有一段不参与配置的固定资源。
+    // 仅用它识别改名后的包、收紧写入限制，不能据此断言整包通过了原厂校验。
+    private static func matchesWorkshopTFT(_ plain: Data) -> Bool {
+        let expected: String
+        switch plain.count {
+        case 1_791_276, 1_804_588: // v341 overlay，含或不含追加菜单
+            expected = "e492fff7d38f918611f3eb1d27a569f7625fc1e227ccc73395af474c4b17e90d"
+        case 1_813_732: // 四款 Menu8 模板
+            expected = "be790513faecd4617c5572b89104aaeedcaa167f2541f21fb74ab1e918a16317"
+        default: return false
+        }
+        return plain.starts(with: "RAW4TFT".utf8) && sha256Hex(plain.subdata(in: 753_276..<757_372)) == expected
+    }
+
+    // 采样范围遵循四份 Menu8 模板头的内容长度。容器末尾的对齐字节不属于内容。
+    static func workshopSampledCRC(_ plain: Data) throws -> UInt32 {
+        let end = 1024 + Int(plain.u32le(12))
+        guard end > 1024, end <= plain.count, plain.count - end < 4,
+              plain.suffix(plain.count - end).allSatisfy({ $0 == 0 }) else {
+            throw BLEError.message("工坊固件声明长度或填充异常。")
+        }
+        var sample = [UInt8]()
+        for start in [0x400, 0xFFF] {
+            for i in stride(from: start, to: end, by: 0x1000) { sample.append(plain[plain.startIndex + i]) }
+        }
+        sample.append(contentsOf: plain.slice(end - end % 0x1000, end))
+        return sample.withUnsafeBufferPointer {
+            UInt32(crc32(0, $0.baseAddress, uInt($0.count)))
+        }
+    }
+
+    static func validateWorkshopImage(_ plain: Data) throws {
+        try validateWorkshopWallpaper(plain)
+        let crc = try workshopSampledCRC(plain)
+        let end = 1024 + Int(plain.u32le(12))
+        guard crc == plain.u32le(16), md5(plain.slice(1024, end)) == plain.slice(28, 44) else {
+            throw BLEError.message("工坊固件内容校验失败，请重新生成。")
+        }
+    }
+
+    // 布局补丁与壁纸相邻。整包校验成功也可能存在压缩图尾部被覆盖的情况。
+    // 生成后和从文件导入时，都要检查最终布局中的 LZPI 数据。
+    static func validateWorkshopWallpaper(_ plain: Data) throws {
+        guard plain.count >= 1_786_700 else {
+            throw BLEError.message("工坊壁纸数据不完整，请重新生成。")
+        }
+        let offset = 0x16B940
+        let header = plain.slice(offset, offset + 48)
+        let length = Int(header.u32le(28))
+        let width = header.u16le(8), height = header.u16le(10)
+        guard plain.u32le(1_786_696) == 0x0C193940,
+              header.starts(with: "LZPI".utf8),
+              (1...240).contains(width), (1...320).contains(height),
+              plain.count != 1_813_732 || (width == 240 && height == 118),
+              Int(header.u32le(36)) == width * height * 2,
+              (3...30_298).contains(length),
+              workshopAdler32(header.slice(12, 44)) == header.u32le(44) else {
+            throw BLEError.message("工坊壁纸头部或尺寸异常，已拒绝该固件。")
+        }
+        let compressed = plain.slice(offset + 48, offset + 48 + length)
+        guard compressed.count == length, compressed.suffix(3).elementsEqual([0x11, 0, 0]),
+              workshopAdler32(compressed) == header.u32le(32) else {
+            throw BLEError.message("工坊壁纸数据损坏或被布局覆盖，请更换壁纸后重新生成。")
+        }
+    }
+
+    static func workshopAdler32<Bytes: Sequence>(_ data: Bytes) -> UInt32 where Bytes.Element == UInt8 {
+        var a: UInt32 = 1, b: UInt32 = 0
+        for v in data {
+            a = (a + UInt32(v)) % 65521
+            b = (b + a) % 65521
+        }
+        return (b << 16) | a
     }
 
     // Reject retired TFT images even if selected through the DIS importer.

@@ -25,6 +25,55 @@ final class FirmwareSelectionTests: XCTestCase {
     }
 
     @MainActor
+    func testWorkshopHandoffRequiresCorrectVehicleWithoutStartingWrite() async throws {
+        let engine = try WorkshopEngine.bundled()
+        var options = WorkshopOptions()
+        options.theme = .green
+        options.wallpaper = try makeWorkshopWallpaper()
+        let output = try engine.generate(options, sources: WorkshopSources.bundled())
+
+        let model = vehicle("0WDA")
+        let other = vehicle("1RDA")
+        other.selectFirmwareProfile(.mzmix2024)
+        for blocked in [other, vehicle("0WDA", authenticated: false)] {
+            XCTAssertFalse(blocked.canAcceptWorkshopTFT)
+            XCTAssertFalse(blocked.acceptWorkshopTFT(output))
+            XCTAssertNil(blocked.customTFT)
+        }
+        model.selectFirmwareProfile(.untested)
+        XCTAssertFalse(model.acceptWorkshopTFT(output))
+        model.selectFirmwareProfile(.mzmix2024)
+        model.busy = true
+        XCTAssertFalse(model.acceptWorkshopTFT(output))
+        model.busy = false
+        XCTAssertTrue(model.acceptWorkshopTFT(output))
+        let file = try XCTUnwrap(model.customTFT)
+        XCTAssertTrue(file.containerChecked && file.isWorkshopTFT && file.isMzMixTheme)
+        XCTAssertEqual(file.data, output.data)
+        XCTAssertEqual(file.sha256, sha256Hex(output.data))
+        XCTAssertNil(model.confirm)
+        XCTAssertFalse(model.busy)
+        XCTAssertNil(model.writeRestriction(.customTFT))
+        other.customTFT = file
+        XCTAssertNotNil(other.writeRestriction(.customTFT))
+        model.customDIS = file
+        XCTAssertNotNil(model.writeRestriction(.customDIS))
+
+        let damaged = WorkshopResult(data: Data(output.data.dropLast()), name: output.name, info: "")
+        XCTAssertFalse(model.acceptWorkshopTFT(damaged))
+        XCTAssertEqual(model.customTFT?.sha256, file.sha256)
+        model.requestWrite(.customTFT)
+        let first = try XCTUnwrap(model.confirm)
+        XCTAssertTrue(first.message.contains("v341"))
+        XCTAssertTrue(first.message.contains("未经过实车验证"))
+        XCTAssertFalse(model.canAcceptWorkshopTFT)
+        model.selectFirmwareProfile(.untested)
+        XCTAssertNotNil(model.writeRestriction(.customTFT))
+        first.onConfirm()
+        XCTAssertFalse(model.busy)
+    }
+
+    @MainActor
     func testMzMixThemesRequireAuthenticated0WDAForBundledAndRenamedFiles() async throws {
         let eligible = vehicle("0WDA")
         let other = vehicle("1RDA")
