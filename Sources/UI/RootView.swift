@@ -42,8 +42,6 @@ struct RootView: View {
                 if !model.stage.isEmpty {
                     progressSection
                 }
-                workshopSection
-                    .disabled(readingFirmware != nil)
                 logSection
                 aboutSection
             }

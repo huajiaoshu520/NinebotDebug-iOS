@@ -1,15 +1,9 @@
 /// LZPI 内嵌的 LZO1X。读取文件时限制输出长度，并要求输入恰好在 EOF 结束。
-enum WorkshopLZO {
-    struct Decoded {
-        let data: [UInt8]
-        let m1: Int
-        let flr: Int
-    }
-
-    static func decode(_ src: [UInt8], limit: Int) -> Decoded? {
+enum LZPIReader {
+    static func decode(_ src: [UInt8], limit: Int) -> [UInt8]? {
         guard limit >= 0, limit <= 240 * 320 * 2, src.count >= 3,
               src.suffix(3).elementsEqual([0x11, 0, 0]) else { return nil }
-        var ip = 0, state = 0, m1 = 0, flr = 0
+        var ip = 0, state = 0
         var out: [UInt8] = []
         out.reserveCapacity(limit)
 
@@ -56,7 +50,7 @@ enum WorkshopLZO {
                     let far = ((token & 8) << 11) + offset
                     if far == 0 {
                         guard token == 17, lo == 0, ip == src.count else { return nil }
-                        return Decoded(data: out, m1: m1, flr: flr)
+                        return out
                     }
                     distance = 16384 + far
                 }
@@ -68,7 +62,6 @@ enum WorkshopLZO {
             } else {
                 guard let high = byte() else { return nil }
                 let afterRun = state == 4
-                if afterRun { flr += 1 } else { m1 += 1 }
                 distance = (afterRun ? 2049 : 1) + (token >> 2) + (high << 2)
                 count = afterRun ? 3 : 2
                 trail = token & 3

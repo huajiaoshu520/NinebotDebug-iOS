@@ -820,30 +820,6 @@ final class AppModel: ObservableObject {
         appendLog("[MODEL] 手动选择方案：\(target.rawValue)")
     }
 
-    var canAcceptWorkshopTFT: Bool {
-        canUseMzMixControls && connectedDeviceID != nil && isOperationIdle &&
-            confirm == nil && tftHotspotRecovery == nil
-    }
-
-    // 与从文件导入共用格式和车型判断。这里只更新选择，实际写入仍走首页的两次确认。
-    func acceptWorkshopTFT(_ result: WorkshopResult) -> Bool {
-        guard canAcceptWorkshopTFT,
-              let file = try? FirmwareCatalog.loadExternal(data: result.data, name: result.name, isTFT: true),
-              file.isWorkshopTFT, file.containerChecked else { return false }
-        writeRequestID = UUID()
-        customTFT = file
-        status = "已填入自定义 TFT，尚未写入。请核对 MZMIX2024 的 TFT v341。"
-        appendLog("[WS] 已填入自定义 TFT · SHA-256 \(file.sha256)")
-        return true
-    }
-
-    // 工坊仅发起与首页相同的首次确认。传输选择、二次确认和写入前检查由 requestWrite 统一处理。
-    func requestWorkshopWrite(_ result: WorkshopResult) -> Bool {
-        guard acceptWorkshopTFT(result) else { return false }
-        requestWrite(.customTFT)
-        return confirm != nil
-    }
-
     // 可离线制作灯效包。已读取车辆身份时，生成和填入均核对车型。
     var canPrepareF2ZLighting: Bool {
         isOperationIdle && confirm == nil && profile == .f2z110max &&

@@ -50,6 +50,23 @@ final class BundledTFTTests: XCTestCase {
         }
     }
 
+    func testV341PresetImportsRemainTFTOnly() throws {
+        for asset in FirmwareCatalog.mzMixThemes {
+            let data = try FirmwareCatalog.load(asset)
+            let imported = try FirmwareCatalog.loadExternal(data: data, name: "renamed.bin", isTFT: true)
+            XCTAssertTrue(imported.isMzMixTheme)
+            XCTAssertEqual(imported.knownLabel, asset.label)
+            XCTAssertThrowsError(try FirmwareCatalog.loadExternal(data: data, name: "renamed.bin", isTFT: false))
+        }
+    }
+
+    func testRejectsRawOverlayAndTruncatedThemeInEitherImporter() {
+        for isTFT in [true, false] {
+            XCTAssertThrowsError(try FirmwareCatalog.loadExternal(data: Data("U02O0".utf8), name: "renamed.bin", isTFT: isTFT))
+            XCTAssertThrowsError(try FirmwareCatalog.loadExternal(data: Data([1, 2, 3]), name: "TFT_MZMIX24_v341_custom_menu8_x.bin", isTFT: isTFT))
+        }
+    }
+
     func testMissingWrongSizeAndWrongHashAllBlockValidationAndWrite() {
         let asset = FirmwareCatalog.mmax2TftCardToggle
         for (file, size, digest) in [
