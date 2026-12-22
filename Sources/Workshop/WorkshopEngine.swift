@@ -8,38 +8,6 @@ enum WorkshopError: LocalizedError {
     }
 }
 
-enum WorkshopTheme: String, CaseIterable, Identifiable {
-    case asuka, eva01, chiren, green
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .asuka: return "明日香 EVA-02"
-        case .eva01: return "初号机 EVA-01"
-        case .chiren: return "赤刃"
-        case .green: return "绿色（自定义主题）"
-        }
-    }
-    /// 准星配色
-    var accent: (r: Double, g: Double, b: Double) {
-        switch self {
-        case .asuka: return (0xce / 255.0, 0x1e / 255.0, 0x09 / 255.0)
-        case .eva01: return (0x7b / 255.0, 0x3f / 255.0, 0xa0 / 255.0)
-        case .chiren: return (0xa0 / 255.0, 0x16 / 255.0, 0x16 / 255.0)
-        case .green: return (0xa5 / 255.0, 0x3c / 255.0, 0x29 / 255.0)
-        }
-    }
-}
-
-struct WorkshopOptions {
-    var theme: WorkshopTheme = .asuka
-    var wallpaper: CGImage?
-    var wallScale: CGFloat = 1
-    var offX: CGFloat = 0
-    var offY: CGFloat = 0
-    var crosshair: Bool = false
-    var tint: Bool = false
-}
-
 struct WorkshopResult {
     let data: Data
     let name: String
@@ -48,6 +16,7 @@ struct WorkshopResult {
 
 /// 明文来源（App 里由 FirmwareCatalog 提供；测试里由文件提供）
 struct WorkshopSources {
+    let stockPlain: () throws -> [UInt8]
     let asukaMenuPlain: () throws -> [UInt8]
     let chirenPlain: () throws -> [UInt8]
     let customEva01Plain: () throws -> [UInt8]
@@ -55,68 +24,295 @@ struct WorkshopSources {
 }
 
 final class WorkshopEngine {
-    static func bundled() throws -> WorkshopEngine { WorkshopEngine() }
+    private let branches: [String: Any]
+    private let overlay: [UInt8]
 
-    /// 仅替换 Menu8 模板中已有的壁纸，保留原始资源分配和菜单配置。
-    func generate(_ opt: WorkshopOptions, sources: WorkshopSources) throws -> WorkshopResult {
-        var plain: [UInt8]
-        let variant: String
-        switch opt.theme {
-        case .asuka:
-            plain = try sources.asukaMenuPlain()
-            variant = "Asuka"
-        case .eva01:
-            plain = try sources.customEva01Plain()
-            variant = "EVA01"
-        case .chiren:
-            plain = try sources.chirenPlain()
-            variant = "Red"
-        case .green:
-            plain = try sources.customGreenPlain()
-            variant = "Green"
+    // MARK: 初始化
+
+    static func bundled() throws -> WorkshopEngine {
+        guard let p = Bundle.main.url(forResource: "ws-patches", withExtension: "json", subdirectory: "Workshop"),
+              let o = Bundle.main.url(forResource: "mzmix24_unit02_overlay_raw", withExtension: "bin", subdirectory: "Workshop")
+        else { throw WorkshopError.message("工坊资源缺失（ws-patches.json / overlay）") }
+        return try WorkshopEngine(patchesJSON: try Data(contentsOf: p),
+                                  overlay: [UInt8](try Data(contentsOf: o)))
+    }
+
+    /// 测试用：直接从目录读
+    static func fromDirectory(_ dir: URL) throws -> WorkshopEngine {
+        let p = try Data(contentsOf: dir.appendingPathComponent("ws-patches.json"))
+        let o = [UInt8](try Data(contentsOf: dir.appendingPathComponent("mzmix24_unit02_overlay_raw.bin")))
+        return try WorkshopEngine(patchesJSON: p, overlay: o)
+    }
+
+    init(patchesJSON: Data, overlay: [UInt8]) throws {
+        // 这些文件按上游固定版本配套。先锁定两份原始资源，再解析或应用补丁。
+        guard patchesJSON.count == 111_603,
+              sha256Hex(patchesJSON) == "185f5b1861c8e3411ed07c4a3c08068298459847311af92e5bb09681e86c763c",
+              overlay.count == 268_942,
+              sha256Hex(Data(overlay)) == "8166b255350c491013024c6104fa0fe2c1e369f386a4b2473ad7d7a525241722" else {
+            throw WorkshopError.message("工坊资源大小或 SHA-256 校验失败，已停止生成。")
         }
-        guard plain.count == 1_813_732 else { throw WorkshopError.message("模板长度异常") }
-        guard plain.starts(with: "RAW4TFT".utf8) else {
-            throw WorkshopError.message("模板不是 RAW4TFT 固件，已中止生成")
+        guard let obj = try JSONSerialization.jsonObject(with: patchesJSON) as? [String: Any],
+              let b = obj["branches"] as? [String: Any] else {
+            throw WorkshopError.message("补丁表解析失败")
+        }
+        self.branches = b
+        self.overlay = overlay
+    }
+
+    // MARK: 生成与默认壁纸
+
+    private static let wallOffset = 0x16B940
+
+    func generate(_ requested: WorkshopOptions, sources: WorkshopSources) throws -> WorkshopResult {
+        guard (0...100).contains(requested.opacity), (-1...1).contains(requested.voltCorr),
+              (0.5...3).contains(requested.wallScale),
+              (-120...120).contains(requested.offX), (-120...120).contains(requested.offY) else {
+            throw WorkshopError.message("请核对底板明暗、电压修正和壁纸参数。")
+        }
+        let opt = requested.normalized
+        var plain = try baseImage(for: opt, sources: sources)
+        let wallInfo = try updateWallpaper(&plain, options: opt)
+        if !opt.isTemplate { try applyLayout(&plain, options: opt) }
+        let out = try finalize(&plain)
+        let suffix: String
+        if opt.isCustomMode {
+            let names: [WorkshopTheme: String] = [.asuka: "Asuka", .eva01: "EVA01", .chiren: "Red", .green: "Green"]
+            suffix = "Custom_\(names[opt.theme] ?? opt.theme.rawValue)_Menu8_NOS"
+        } else {
+            let kind = opt.isTemplate ? "workshop" : "mode\(opt.meter.code)_overlay"
+            suffix = "\(opt.theme.rawValue)\(opt.menu ? "_Menu" : "")_\(opt.nos.rawValue)_\(kind)"
+        }
+        let name = "TFT_MZMIX24_\(suffix)_blueEncrypt.bin"
+        var details = [opt.theme.title, opt.menu ? "含二级菜单" : "无二级菜单", opt.meter.title, opt.nos.title]
+        if opt.supportsVoltage {
+            details.append(String(format: "电压修正 %+.2f V", Double(voltCorrCV(opt.voltCorr)) / 100))
+        }
+        details.append(wallInfo)
+        details.append("\(out.count) 字节，SHA-256 \(sha256Hex(out).prefix(16))…，回读校验通过")
+        return WorkshopResult(data: out, name: name, info: details.joined(separator: " · "))
+    }
+
+    private func baseImage(for opt: WorkshopOptions, sources: WorkshopSources) throws -> [UInt8] {
+        if !opt.isTemplate {
+            var stock = try sources.stockPlain()
+            guard stock.count == 1_791_276,
+                  sha256Hex(Data(stock)) == "eb809308aa043a356abac550c10ca100f64c8b3a29fe4d31fd1ba040aa735abf" else {
+                throw WorkshopError.message("原厂 TFT v341 底包不匹配，已停止生成。")
+            }
+            try applyOverlay(&stock)
+            return stock
+        }
+        let plain: [UInt8]
+        switch opt.theme {
+        case .asuka: plain = try sources.asukaMenuPlain()
+        case .eva01: plain = try sources.customEva01Plain()
+        case .chiren: plain = try sources.chirenPlain()
+        case .green: plain = try sources.customGreenPlain()
+        default: throw WorkshopError.message("该主题没有 Menu8 模板。")
+        }
+        guard plain.count == 1_813_732, plain.starts(with: "RAW4TFT".utf8) else {
+            throw WorkshopError.message("工坊模板格式不匹配。")
         }
         try FirmwareCatalog.validateWorkshopImage(Data(plain))
-        var wallInfo = "保留原壁纸"
-        let wallOff = 0x16B940
-        if let img = opt.wallpaper {
-            let dim = readU32(plain, wallOff + 8)
-            let w = Int(dim & 0xFFFF), h = Int((dim >> 16) & 0xFFFF)
-            let origComp = Int(readU32(plain, wallOff + 28))
-            guard w == 240, h == 118, Int(readU32(plain, wallOff + 36)) == w * h * 2,
-                  origComp > 0, origComp <= plain.count - wallOff - 48 else {
-                throw WorkshopError.message("模板壁纸尺寸或容量异常，已停止生成。")
-            }
-            var chosen: (raw: [UInt8], comp: [UInt8], bits: Int)?
-            for bits in [8, 7, 6, 5, 4, 3, 2, 1] {
-                let raw = try rgb565(image: img, w: w, h: h, bits: bits, wallRect: (236, 118), opt: opt)
-                let comp = lzoEncode(raw)
-                let dec = lzoDecodeCount(comp)
-                let ok = dec.data.count == raw.count && dec.m1 == 0 && dec.flr == 0 && dec.data == raw
-                if !ok { throw WorkshopError.message("壁纸 LZO 自校验失败，已中止生成") }
-                chosen = (raw, comp, bits)
-                if comp.count <= origComp { break }
-            }
-            guard let c = chosen, c.comp.count <= origComp else {
-                throw WorkshopError.message("壁纸压缩后 \(chosen?.comp.count ?? 0) B，超过模板原壁纸 \(origComp) B，请换更简单的图片。")
-            }
-            for i in 0..<origComp { plain[wallOff + 48 + i] = 0 }
-            plain.replaceSubrange((wallOff + 48)..<(wallOff + 48 + c.comp.count), with: c.comp)
-            putU32(&plain, wallOff + 28, UInt32(c.comp.count))
-            putU32(&plain, wallOff + 32, adler32(c.comp))
-            putU32(&plain, wallOff + 36, UInt32(c.raw.count))
-            putU32(&plain, wallOff + 40, adler32(c.raw))
-            putU32(&plain, wallOff + 44, adler32(Array(plain[(wallOff + 12)..<(wallOff + 44)])))
-            wallInfo = "壁纸 \(w)×\(h)，压缩 \(c.comp.count) B（原 \(origComp) B，色阶 \(c.bits)bit，零 M1/FLR）"
+        return plain
+    }
+
+    static func defaultWallpaper(for options: WorkshopOptions) throws -> CGImage {
+        let engine = try bundled()
+        let opt = options.normalized
+        var plain = try engine.baseImage(for: opt, sources: .bundled())
+        var original = opt
+        original.wallpaper = nil
+        _ = try engine.updateWallpaper(&plain, options: original)
+        let pixels = try FirmwareCatalog.validateWorkshopWallpaper(Data(plain))
+        let size = engine.readU32(plain, wallOffset + 8)
+        let w = Int(size & 0xffff), h = Int(size >> 16)
+        var rgba = [UInt8]()
+        rgba.reserveCapacity(w * h * 4)
+        for i in stride(from: 0, to: pixels.count, by: 2) {
+            let rgb = Int(pixels[i]) | (Int(pixels[i + 1]) << 8)
+            rgba.append(UInt8((rgb >> 11) * 255 / 31))
+            rgba.append(UInt8(((rgb >> 5) & 63) * 255 / 63))
+            rgba.append(UInt8((rgb & 31) * 255 / 31))
+            rgba.append(255)
         }
-        let out = try finalize(&plain)
-        let name = "TFT_MZMIX24_Custom_\(variant)_Menu8_NOS_blueEncrypt.bin"
-        let sha = sha256Hex(out)
-        let info = "已生成 \(name)，\(out.count) 字节，SHA-256 \(sha.prefix(16))…。\(wallInfo)。已更新 MD5 和采样 CRC，回读校验通过。"
-        return WorkshopResult(data: out, name: name, info: info)
+        guard let provider = CGDataProvider(data: Data(rgba) as CFData),
+              let image = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
+                                  bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else {
+            throw WorkshopError.message("无法预览默认壁纸。")
+        }
+        return image
+    }
+
+    // 先解出原图，避免后续布局覆盖图尾。所有容量都从压缩数据首字节计算，扣除 48 字节图片头。
+    private func updateWallpaper(_ plain: inout [UInt8], options opt: WorkshopOptions) throws -> String {
+        let offset = Self.wallOffset
+        let source = Data(plain)
+        let oldLength = Int(source.u32le(offset + 28))
+        let original = try FirmwareCatalog.validateWorkshopWallpaper(source)
+        let reservedStart = opt.meter == .drain ? 1_511_424 : 1_519_562
+        let capacity = opt.isTemplate ? oldLength : reservedStart - (offset + 48)
+        if opt.wallpaper == nil && oldLength <= capacity { return "保留默认壁纸" }
+
+        let raw: [UInt8], width: Int, height: Int
+        if let image = opt.wallpaper {
+            (width, height) = opt.wallSize
+            let rect = (w: opt.isTemplate ? 236 : width, h: height)
+            raw = try rgb565(image: image, w: width, h: height, wallRect: rect, opt: opt)
+        } else {
+            width = source.u16le(offset + 8)
+            height = source.u16le(offset + 10)
+            raw = original
+        }
+        // RGB565 每通道最多 6 位。先无损重压，再按上游顺序逐步减少色阶。
+        for bits in stride(from: 6, through: 1, by: -1) {
+            let pixels = quantize(raw, bits: bits)
+            let compressed = lzoEncode(pixels)
+            guard compressed.count <= capacity else { continue }
+            let decoded = lzoDecodeCount(compressed)
+            guard decoded.m1 == 0, decoded.flr == 0, decoded.data == pixels else {
+                throw WorkshopError.message("壁纸压缩自检失败，已停止生成。")
+            }
+            let lzpi = packLzpi(header: Array(plain[offset..<(offset + 48)]), raw: pixels, w: width, h: height, comp: compressed)
+            let end = offset + 48 + max(oldLength, compressed.count)
+            guard end <= plain.count else { throw WorkshopError.message("工坊壁纸超出资源范围。") }
+            plain.replaceSubrange(offset..<(offset + lzpi.count), with: lzpi)
+            for i in (offset + lzpi.count)..<end { plain[i] = 0 }
+            let title = opt.wallpaper == nil ? "默认壁纸重压" : "自选壁纸"
+            return "\(title) \(width)×\(height)，\(compressed.count) B，\(bits) 位色阶"
+        }
+        throw WorkshopError.message("壁纸压缩后仍超过 \(capacity) 字节，请换一张更简单的图片。")
+    }
+
+    private func quantize(_ raw: [UInt8], bits: Int) -> [UInt8] {
+        if bits >= 6 { return raw }
+        let rb = (31 >> (5 - bits)) << (5 - bits)
+        let g = (63 >> (6 - bits)) << (6 - bits)
+        let mask = rb | (g << 5) | (rb << 11)
+        var output = raw
+        for i in stride(from: 0, to: raw.count, by: 2) {
+            output[i] &= UInt8(truncatingIfNeeded: mask)
+            output[i + 1] &= UInt8(mask >> 8)
+        }
+        return output
+    }
+
+    // MARK: v341 主题布局
+
+    private func applyLayout(_ plain: inout [UInt8], options opt: WorkshopOptions) throws {
+        let mode = opt.meter.code
+        guard let nb = branches["nosMode_applyNosMode"] as? [String: Any] else {
+            throw WorkshopError.message("补丁表缺少 nosMode_applyNosMode")
+        }
+        let blKey = mode == 0 ? "mode0" : "mode_nonzero_common"
+        if let blk = nb[blKey] as? [String: Any], let bl = blk["bl"] as? [[String: Any]] {
+            try applyPatchList(&plain, bl, "NOS 模式")
+        } else {
+            throw WorkshopError.message("补丁表缺少 NOS 块 \(blKey)")
+        }
+        if mode != 0 {
+            let mbKey = mode == 2 ? "mode2" : "mode1_and_any_nonzero_except2"
+            guard let mb = nb[mbKey] as? [String: Any],
+                  let hex = mb["blob_hex"] as? String, let off = mb["blob_offset"] as? Int else {
+                throw WorkshopError.message("仪表模式资源缺失。")
+            }
+            let blob = try checkedHex(hex)
+            guard off >= 0, off + blob.count <= plain.count else { throw WorkshopError.message("仪表模式资源越界。") }
+            plain.replaceSubrange(off..<(off + blob.count), with: blob)
+            if mode == 1 {
+                guard let extra = mb["extra_mode1_only"] as? [String: Any] else {
+                    throw WorkshopError.message("蓄能喷射资源缺失。")
+                }
+                try applyPatchList(&plain, [extra], "蓄能喷射")
+            }
+        }
+        if mode == 1 {
+            guard let a = branches["applyMz24Layout_fill_array_data"] as? [String: Any],
+                  let entries = a["entries"] as? [[String: Any]], entries.count == 124 else {
+                throw WorkshopError.message("仪表布局资源不完整。")
+            }
+            try applyPatchList(&plain, entries, "左屏布局")
+            try applyVoltDefault(&plain, cv: voltCorrCV(opt.voltCorr))
+        }
+        if opt.supportsOpacity {
+            let glass = opt.theme == .glass ? "Glass0" : "Glass2"
+            let key = glass + "_berserk" + (glass == "Glass2" ? "T" : "F") + "_hideF"
+            if let gb = branches["glass_berserk_hide"] as? [String: Any],
+               let g = gb[key] as? [String: Any], let patches = g["patches"] as? [[String: Any]] {
+                try applyPatchList(&plain, patches, glass)
+            } else {
+                throw WorkshopError.message("补丁表缺少 \(key)")
+            }
+            try adjustColors(&plain, options: opt)
+        } else {
+            // 按上游表内 combos 取实际块名，不能在找不到短名称 B_if_nosGate 时跳过。
+            let silver = opt.theme == .silver
+            let gate = opt.nos == .nos50
+            let selection = "silver=\(silver ? "T" : "F"),nosGate=\(gate ? "T" : "F")"
+            guard let layout = branches["silver_nosGate_non_glass_NbLayout"] as? [String: Any],
+                  let combinations = layout["combos"] as? [String: String],
+                  let command = combinations[selection],
+                  let blocks = layout["blocks"] as? [String: Any] else {
+                throw WorkshopError.message("工坊布局配置缺失。")
+            }
+            if command != "no NbLayout patches" {
+                for part in command.split(separator: "+") {
+                    let keys = blocks.keys.filter { $0.hasPrefix(String(part) + "_if_") }
+                    guard keys.count == 1, let key = keys.first,
+                          let block = blocks[key] as? [String: Any],
+                          let patches = block["patches"] as? [[String: Any]], !patches.isEmpty,
+                          patches.count == block["count"] as? Int else {
+                        throw WorkshopError.message("工坊布局配置不完整，已停止生成。")
+                    }
+                    try applyPatchList(&plain, patches, key)
+                }
+            }
+        }
+        if opt.menu {
+            guard opt.supportsOpacity && opt.meter == .drain && opt.nos == .power else {
+                throw WorkshopError.message("所选主题布局不支持追加二级菜单。")
+            }
+            guard let emb = branches["embedded_NbMenu"] as? [String: Any],
+                  let pre = emb["pre_patches_via_Glass0_patch"] as? [String: Any],
+                  let prePatches = pre["patches"] as? [[String: Any]],
+                  let app = emb["append"] as? [String: Any],
+                  let extendTo = app["extend_to"] as? Int,
+                  let blobHex = app["blob_hex"] as? String,
+                  let blobOff = app["blob_offset"] as? Int else {
+                throw WorkshopError.message("补丁表缺少 embedded_NbMenu")
+            }
+            try applyPatchList(&plain, prePatches, "菜单预补丁")
+            let blob = try checkedHex(blobHex)
+            guard extendTo >= plain.count, blobOff >= 0, blobOff + blob.count <= extendTo else {
+                throw WorkshopError.message("菜单追加越界")
+            }
+            var ext = [UInt8](repeating: 0, count: extendTo)
+            ext.replaceSubrange(0..<plain.count, with: plain)
+            ext.replaceSubrange(blobOff..<(blobOff + blob.count), with: blob)
+            plain = ext
+        }
+    }
+
+    private func adjustColors(_ plain: inout [UInt8], options opt: WorkshopOptions) throws {
+        if opt.panelBrightness == 100 { return }
+        let start = Int(readU32(plain, 1_511_660)) - 0x0C028000
+        let isGlass = opt.theme == .glass
+        // 透明主题以七个文字项开头。普通初号机的前三个条目是底板，按文字类型遍历会直接退出。
+        let count = isGlass ? 7 : 3
+        guard start == (isGlass ? 1_513_800 : 1_513_892) else {
+            throw WorkshopError.message("主题颜色表位置不匹配。")
+        }
+        for item in 0..<count {
+            let p = start + item * 16
+            guard plain[p] == (isGlass ? 2 : 1) else { throw WorkshopError.message("主题颜色表类型不匹配。") }
+            let rgb = Int(plain[p + 6]) | (Int(plain[p + 7]) << 8)
+            let value = opt.panelRGB565(rgb)
+            plain[p + 6] = UInt8(value & 255)
+            plain[p + 7] = UInt8(value >> 8)
+        }
     }
 
     private func finalize(_ plain: inout [UInt8]) throws -> Data {
@@ -138,9 +334,84 @@ final class WorkshopEngine {
         return out
     }
 
+    // MARK: 数据来源
+
+    private func applyOverlay(_ plain: inout [UInt8]) throws {
+        guard overlay.count >= 12, String(bytes: overlay[0..<4], encoding: .ascii) == "U02O" else {
+            throw WorkshopError.message("overlay 签名无效")
+        }
+        let baseLen = Int(readU32(overlay, 4))
+        let count = Int(readU32(overlay, 8))
+        guard baseLen == plain.count else { throw WorkshopError.message("overlay 基线长度不匹配") }
+        var p = 12
+        for _ in 0..<count {
+            guard p + 8 <= overlay.count else { throw WorkshopError.message("overlay 截断") }
+            let off = Int(readU32(overlay, p)); let len = Int(readU32(overlay, p + 4)); p += 8
+            guard off + len <= plain.count, p + len <= overlay.count else {
+                throw WorkshopError.message("overlay 数据块越界")
+            }
+            plain.replaceSubrange(off..<(off + len), with: overlay[p..<(p + len)])
+            p += len
+        }
+    }
+
+    // MARK: 补丁应用
+
+    private func applyPatchList(_ plain: inout [UInt8], _ patches: [[String: Any]], _ label: String) throws {
+        for p in patches {
+            guard let off = p["offset"] as? Int, off >= 0,
+                  let newHex = p["new_hex"] as? String, !newHex.isEmpty, newHex.utf8.count.isMultiple(of: 2) else {
+                throw WorkshopError.message("工坊补丁表条目缺失或格式不符。")
+            }
+            let nb = try checkedHex(newHex)
+            let oldHex = (p["old_hex"] as? String) ?? (p["expected_old_hex"] as? String) ?? ""
+            if !oldHex.isEmpty {
+                let ob = try checkedHex(oldHex)
+                for i in 0..<ob.count {
+                    guard off + i < plain.count else { throw WorkshopError.message("\(label) 补丁越界 @\(off)") }
+                    if plain[off + i] != ob[i] {
+                        throw WorkshopError.message("主题布局与 24 Mz MIX v341 不匹配（\(label) @\(off)）")
+                    }
+                }
+            }
+            guard off >= 0, off + nb.count <= plain.count else { throw WorkshopError.message("\(label) 补丁越界 @\(off)") }
+            plain.replaceSubrange(off..<(off + nb.count), with: nb)
+        }
+    }
+
+    private func applyVoltDefault(_ plain: inout [UInt8], cv: Int) throws {
+        let off = 1517364
+        guard off + 4 <= plain.count, plain[off] == 20, plain[off + 1] == 33, plain[off + 2] == 73, plain[off + 3] == 66 else {
+            throw WorkshopError.message("电压修正位置与原厂布局不匹配，已停止生成。")
+        }
+        plain[off] = UInt8(abs(cv))
+        // 非负值保留加载常量的两个字节，仅移除后面的取负操作。
+        if cv >= 0 {
+            plain[off + 2] = 0
+            plain[off + 3] = 0xBF
+        }
+    }
+
+    private func voltCorrCV(_ v: Double) -> Int {
+        Int((max(-1, min(1, v)) * 100).rounded())
+    }
+
+    private func packLzpi(header: [UInt8], raw: [UInt8], w: Int, h: Int, comp: [UInt8]) -> [UInt8] {
+        // 保留模板实际的像素格式和压缩格式，只更新尺寸、长度和校验。
+        var lzpi = header
+        putU32(&lzpi, 8, UInt32(w) | (UInt32(h) << 16))
+        putU32(&lzpi, 28, UInt32(comp.count))
+        putU32(&lzpi, 32, adler32(comp))
+        putU32(&lzpi, 36, UInt32(raw.count))
+        putU32(&lzpi, 40, adler32(raw))
+        putU32(&lzpi, 44, adler32(Array(lzpi[12..<44])))
+        lzpi.append(contentsOf: comp)
+        return lzpi
+    }
+
     // MARK: 图像 → RGB565
 
-    private func rgb565(image: CGImage, w: Int, h: Int, bits: Int,
+    private func rgb565(image: CGImage, w: Int, h: Int,
                         wallRect: (w: Int, h: Int), opt: WorkshopOptions) throws -> [UInt8] {
         let srcW = CGFloat(image.width), srcH = CGFloat(image.height)
         let scale = max(CGFloat(w) / srcW, CGFloat(h) / srcH) * opt.wallScale
@@ -191,15 +462,10 @@ final class WorkshopEngine {
         }
 
         var raw = [UInt8](repeating: 0, count: w * h * 2)
-        let shift = max(0, 8 - bits)
-        func mask(_ v: UInt8) -> UInt8 {
-            if bits >= 8 { return v }
-            return (v >> shift) << shift
-        }
         for i in 0..<(w * h) {
-            let r = mask(pixels[i * 4])
-            let g = mask(pixels[i * 4 + 1])
-            let b = mask(pixels[i * 4 + 2])
+            let r = pixels[i * 4]
+            let g = pixels[i * 4 + 1]
+            let b = pixels[i * 4 + 2]
             let v = (UInt16(r >> 3) << 11) | (UInt16(g >> 2) << 5) | UInt16(b >> 3)
             raw[i * 2] = UInt8(v & 0xFF)
             raw[i * 2 + 1] = UInt8((v >> 8) & 0xFF)
@@ -345,106 +611,18 @@ final class WorkshopEngine {
         return out
     }
 
-    struct LzoDecoded {
-        let data: [UInt8]
-        let m1: Int
-        let flr: Int
-    }
-
-    /// LZO1X 解码计数（只用作编码自检：必须零 M1/FLR 且还原一致）
-    func lzoDecodeCount(_ src: [UInt8]) -> LzoDecoded {
-        let n = src.count
-        guard n >= 3, src.suffix(3).elementsEqual([0x11, 0, 0]) else {
-            return LzoDecoded(data: [], m1: 0, flr: 0)
-        }
-        func get(_ i: Int) -> Int { i >= 0 && i < n ? Int(src[i]) : 0 }
-        var ip = 0
-        var out: [UInt8] = []
-        out.reserveCapacity(n * 2)
-        var m1 = 0, flr = 0
-        func copyMatch(_ offset: Int, _ len: Int) {
-            if offset <= 0 || offset > out.count || len <= 0 { return }
-            for _ in 0..<len { out.append(out[out.count - offset]) }
-        }
-        var state = 0 // 0 loop, 1 flr, 2 mn
-        if n > 0 && src[0] > 17 {
-            let cnt = Int(src[0]) - 17
-            for k in 0..<cnt { out.append(UInt8(get(1 + k))) }
-            ip = 1 + cnt
-            state = 1
-        }
-        func doMatch(_ t: Int) -> Bool {
-            if t >= 64 {
-                let offset = 1 + ((t >> 2) & 7) + (get(ip) << 3)
-                ip += 1
-                copyMatch(offset, (t >> 5) + 1)
-            } else if t >= 32 {
-                var len = t & 31
-                if len == 0 {
-                    while ip < n && get(ip) == 0 { len += 255; ip += 1 }
-                    len += 31 + get(ip); ip += 1
-                }
-                let offset = 1 + ((get(ip) | (get(ip + 1) << 8)) >> 2)
-                ip += 2
-                copyMatch(offset, len + 2)
-            } else if t >= 16 {
-                var offset = 1 + ((t & 8) << 11)
-                var len = t & 7
-                if len == 0 {
-                    while ip < n && get(ip) == 0 { len += 255; ip += 1 }
-                    len += 7 + get(ip); ip += 1
-                }
-                offset += ((get(ip) | (get(ip + 1) << 8)) >> 2)
-                ip += 2
-                if offset == 1 { return false }
-                copyMatch(offset + 16383, len + 2)
-            } else {
-                m1 += 1
-                let offset = 1 + (t >> 2) + (get(ip) << 2)
-                ip += 1
-                copyMatch(offset, 2)
-            }
-            return true
-        }
-        while ip < n {
-            if state == 0 {
-                let t = get(ip); ip += 1
-                if t < 16 {
-                    var len = t
-                    if len == 0 {
-                        while ip < n && get(ip) == 0 { len += 255; ip += 1 }
-                        len += 15 + get(ip); ip += 1
-                    }
-                    let cnt = len + 3
-                    for _ in 0..<cnt { out.append(UInt8(get(ip))); ip += 1 }
-                    state = 1
-                    continue
-                }
-                if !doMatch(t) { break }
-            } else if state == 1 {
-                let t = get(ip); ip += 1
-                if t < 16 {
-                    flr += 1
-                    let offset = 2049 + (t >> 2) + (get(ip) << 2)
-                    ip += 1
-                    copyMatch(offset, 3)
-                } else if !doMatch(t) { break }
-            } else {
-                let t = get(ip); ip += 1
-                if !doMatch(t) { break }
-            }
-            let trail = get(ip - 2) & 3
-            if trail > 0 {
-                for _ in 0..<trail { out.append(UInt8(get(ip))); ip += 1 }
-                state = 2
-            } else {
-                state = 0
-            }
-        }
-        return LzoDecoded(data: out, m1: m1, flr: flr)
+    func lzoDecodeCount(_ src: [UInt8]) -> WorkshopLZO.Decoded {
+        WorkshopLZO.decode(src, limit: 240 * 320 * 2) ?? .init(data: [], m1: 0, flr: 0)
     }
 
     // MARK: 小工具
+
+    private func checkedHex(_ hex: String) throws -> [UInt8] {
+        guard !hex.isEmpty, hex.utf8.count.isMultiple(of: 2), hex.allSatisfy({ $0.isHexDigit && $0.isASCII }) else {
+            throw WorkshopError.message("主题资源编码异常。")
+        }
+        return Hex.data(hex).byteArray
+    }
 
     private func readU32(_ a: [UInt8], _ off: Int) -> UInt32 {
         UInt32(a[off]) | (UInt32(a[off + 1]) << 8) | (UInt32(a[off + 2]) << 16) | (UInt32(a[off + 3]) << 24)

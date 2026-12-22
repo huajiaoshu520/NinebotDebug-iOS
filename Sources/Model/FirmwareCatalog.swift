@@ -266,7 +266,7 @@ enum FirmwareCatalog {
         size: 1_813_736, label: "TFT 明日香 R4（含菜单，第三方用户上传）", thirdParty: true
     )
 
-    // 两份新模板仅作为工坊素材，不增加直接写入操作。
+    // 两份模板不提供内置直刷按钮。未换图时导出与模板相同，重新导入仍需通过工坊校验。
     static let mzMixTftCustomEva01 = FirmwareAsset(
         fileName: "custom_eva01.bin",
         sha256: "185021b0b4e17d34af0ae66bec0209c285cd96ee1cb6b81639d54e288ce94771",
@@ -688,7 +688,6 @@ enum FirmwareCatalog {
         guard !data.isEmpty else { throw BLEError.message("固件文件为空") }
         let sha256 = sha256Hex(data)
         guard !matchesWorkshopTFT(data),
-              sha256 != mzMixTftCustomEva01.sha256, sha256 != mzMixTftCustomGreen.sha256,
               !data.starts(with: "U02O".utf8),
               sha256 != "185f5b1861c8e3411ed07c4a3c08068298459847311af92e5bb09681e86c763c" else {
             throw BLEError.message("工坊素材不能直接写入，请先在主题工坊生成 TFT 固件。")
@@ -713,9 +712,6 @@ enum FirmwareCatalog {
             isWorkshopTFT = matchesWorkshopTFT(plain)
             if isWorkshopTFT {
                 guard isTFT else { throw BLEError.message("MZMIX2024 主题仅用于 TFT，不能导入 DIS。") }
-                guard plain.count == 1_813_732 || sha256 == mzMixTftEva01.sha256 else {
-                    throw BLEError.message("旧版工坊布局可能覆盖壁纸，请使用 Menu8 模板重新生成。")
-                }
                 try validateWorkshopImage(plain)
                 if label == nil { label = "MZMIX2024 · TFT v341 · 工坊主题（第三方）" }
             }
@@ -781,7 +777,8 @@ enum FirmwareCatalog {
 
     // 布局补丁与壁纸相邻。整包校验成功也可能存在压缩图尾部被覆盖的情况。
     // 生成后和从文件导入时，都要检查最终布局中的 LZPI 数据。
-    static func validateWorkshopWallpaper(_ plain: Data) throws {
+    @discardableResult
+    static func validateWorkshopWallpaper(_ plain: Data) throws -> [UInt8] {
         guard plain.count >= 1_786_700 else {
             throw BLEError.message("工坊壁纸数据不完整，请重新生成。")
         }
@@ -800,9 +797,13 @@ enum FirmwareCatalog {
         }
         let compressed = plain.slice(offset + 48, offset + 48 + length)
         guard compressed.count == length, compressed.suffix(3).elementsEqual([0x11, 0, 0]),
-              workshopAdler32(compressed) == header.u32le(32) else {
+              workshopAdler32(compressed) == header.u32le(32),
+              let decoded = WorkshopLZO.decode(compressed.byteArray, limit: width * height * 2),
+              decoded.data.count == width * height * 2,
+              workshopAdler32(decoded.data) == header.u32le(40) else {
             throw BLEError.message("工坊壁纸数据损坏或被布局覆盖，请更换壁纸后重新生成。")
         }
+        return decoded.data
     }
 
     static func workshopAdler32<Bytes: Sequence>(_ data: Bytes) -> UInt32 where Bytes.Element == UInt8 {

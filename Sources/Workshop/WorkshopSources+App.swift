@@ -8,6 +8,7 @@ extension WorkshopSources {
             return [UInt8](try NinebotTEA().decrypt(encrypted))
         }
         return WorkshopSources(
+            stockPlain: { try plain(FirmwareCatalog.tftStock) },
             asukaMenuPlain: { try plain(FirmwareCatalog.mzMixTftEva02) },
             chirenPlain: { try plain(FirmwareCatalog.mzMixTftChiren) },
             customEva01Plain: { try plain(FirmwareCatalog.mzMixTftCustomEva01) },

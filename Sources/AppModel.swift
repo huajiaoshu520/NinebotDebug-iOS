@@ -821,6 +821,13 @@ final class AppModel: ObservableObject {
         return true
     }
 
+    // 工坊仅发起与首页相同的首次确认。传输选择、二次确认和写入前检查由 requestWrite 统一处理。
+    func requestWorkshopWrite(_ result: WorkshopResult) -> Bool {
+        guard acceptWorkshopTFT(result) else { return false }
+        requestWrite(.customTFT)
+        return confirm != nil
+    }
+
     // 可离线制作灯效包。已读取车辆身份时，生成和填入均核对车型。
     var canPrepareF2ZLighting: Bool {
         isOperationIdle && confirm == nil && profile == .f2z110max &&

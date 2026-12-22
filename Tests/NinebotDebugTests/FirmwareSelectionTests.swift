@@ -74,6 +74,34 @@ final class FirmwareSelectionTests: XCTestCase {
     }
 
     @MainActor
+    func testWorkshopRequestUsesExistingWiFiConfirmations() async throws {
+        let result = try WorkshopEngine.bundled().generate(WorkshopOptions(theme: .glass), sources: .bundled())
+        let model = vehicle("0WDA")
+        let blocked = vehicle("1RDA")
+        XCTAssertFalse(blocked.requestWorkshopWrite(result))
+        XCTAssertNil(blocked.confirm)
+        XCTAssertNil(blocked.customTFT)
+        XCTAssertTrue(model.requestWorkshopWrite(result))
+        let first = try XCTUnwrap(model.confirm)
+        XCTAssertTrue(first.message.contains("Wi-Fi"))
+        XCTAssertTrue(first.message.contains("v341"))
+        XCTAssertEqual(model.customTFT?.data, result.data)
+        XCTAssertFalse(model.busy)
+        let second = expectation(description: "工坊沿用首页两次确认")
+        let token = model.$confirm.compactMap { $0 }.filter { $0.title == "二次确认" }.sink { _ in second.fulfill() }
+        first.onConfirm()
+        await fulfillment(of: [second], timeout: 3)
+        token.cancel()
+        let last = try XCTUnwrap(model.confirm)
+        XCTAssertTrue(last.confirmLabel.contains("Wi-Fi"))
+        XCTAssertFalse(model.busy)
+        model.selectFirmwareProfile(.untested)
+        last.onConfirm()
+        XCTAssertEqual(model.alert?.title, "车辆或固件方案已改变")
+        XCTAssertFalse(model.busy)
+    }
+
+    @MainActor
     func testMzMixThemesRequireAuthenticated0WDAForBundledAndRenamedFiles() async throws {
         let eligible = vehicle("0WDA")
         let other = vehicle("1RDA")
