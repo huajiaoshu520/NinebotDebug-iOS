@@ -104,6 +104,10 @@ struct CustomFirmware {
         isV341Theme || FirmwareCatalog.mzMixThemes.contains { $0.sha256 == sha256 }
     }
 
+    var isMMAX2TftStock: Bool {
+        sha256 == FirmwareCatalog.mmax2TftStock.sha256
+    }
+
     var isMMAX2Reference: Bool {
         sha256 == FirmwareCatalog.mmax2TftReference.sha256 || sha256 == FirmwareCatalog.mmax2TftCardToggle.sha256
     }
@@ -445,6 +449,15 @@ enum FirmwareCatalog {
         size: 1_791_280, label: "TFT 原厂 Z019CYX25E8C8297 v341", thirdParty: false
     )
 
+    // 九号 OTA 原始 0262.bin。车型来自提供该包的 1RDA 车主，尚未实车验证。
+    static let mmax2TftStock = FirmwareAsset(
+        fileName: "MMAX2_110P_TFT_v2.6.2_stock.bin",
+        sha256: "3074f01c5d607b38305743d21bbd27cdf8d16e4d82ef3803379cc81f0d1107fc",
+        storage: .encryptedTFT,
+        size: 3_971_000, label: "MMAX2 110P · TFT v2.6.2 · 原厂", thirdParty: false
+    )
+    static let mmax2TftStockNote = "九号 OTA 原包，仅限 MMAX2 110P（1RDA）。请先核对彩屏硬件和固件版本，实车刷写待验证。"
+
     static let mmax2TftReference = FirmwareAsset(
         fileName: "MMAX2_110P_TFT_v2.5.17_M3_95C_ref_stock.bin",
         sha256: "396e11b09dfaeb65e8ae8b43dce6bb09b0afa0bc03f083a3d3faeb25871bf6ff",
@@ -559,6 +572,7 @@ enum FirmwareCatalog {
         switch profile {
         case .mzmix2024, .untested: return tftStock
         case .f2z110: return f2zTft
+        case .mmax2: return mmax2TftStock
         case .mzmax2025: return mzmax2025StockTft
         case .mz3_30, .fz3_110, .fz330: return mz3StockTft
         default: return nil
@@ -807,13 +821,16 @@ enum FirmwareCatalog {
         if retiredTFTHashes.contains(sha256) {
             throw BLEError.message("该开机动画固件已被禁用")
         }
+        if !isTFT && sha256 == mmax2TftStock.sha256 {
+            throw BLEError.message("这是 MMAX2 110P 的 TFT v2.6.2 原厂包，请从自定义 TFT 入口选择。")
+        }
         let assets = isTFT ? knownTFTAssets : knownDISAssets
         return assets.first { $0.sha256 == sha256 }?.label
     }
 
     private static let knownTFTAssets = [
         tftStock, f2zTft, mz3StockTft.labeled("TFT 原厂 v607（v2.5.15，共用载荷）"),
-        mz3TftEgg, mzMixPowerPanel, mmax2TftReference, mmax2TftCardToggle,
+        mz3TftEgg, mzMixPowerPanel, mmax2TftStock, mmax2TftReference, mmax2TftCardToggle,
     ] + mzMixThemes
 
     private static let knownDISAssets = [

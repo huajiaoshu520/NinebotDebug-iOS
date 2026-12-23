@@ -23,7 +23,39 @@ final class BundledTFTTests: XCTestCase {
                 XCTAssertEqual(output, original, asset.label)
             }
         }
-        XCTAssertEqual(names.count, 10)
+        XCTAssertEqual(names.count, 11)
+    }
+
+    func testMMAX2StockTFT262RecognizedByContentsAndRestrictedToTFT() throws {
+        let asset = try XCTUnwrap(FirmwareCatalog.tft(for: .mmax2))
+        XCTAssertEqual(asset.fileName, "MMAX2_110P_TFT_v2.6.2_stock.bin")
+        XCTAssertEqual(asset.sha256, "3074f01c5d607b38305743d21bbd27cdf8d16e4d82ef3803379cc81f0d1107fc")
+        XCTAssertEqual(asset.size, 3_971_000)
+        XCTAssertFalse(asset.thirdParty)
+        XCTAssertEqual(asset.label, "MMAX2 110P · TFT v2.6.2 · 原厂")
+        for profile in FirmwareProfile.allCases where profile != .mmax2 {
+            XCTAssertNotEqual(FirmwareCatalog.tft(for: profile)?.sha256, asset.sha256)
+        }
+
+        let raw = try FirmwareCatalog.load(asset)
+        let file = try FirmwareCatalog.loadExternal(data: raw, name: "renamed.bin", isTFT: true)
+        XCTAssertTrue(file.isMMAX2TftStock)
+        XCTAssertTrue(file.containerChecked)
+        XCTAssertFalse(file.isMMAX2Reference)
+        XCTAssertEqual(file.knownLabel, asset.label)
+        XCTAssertEqual(try WriteKind.customTFT.loadData(profile: .mmax2, customDIS: nil, customTFT: file), raw)
+        XCTAssertThrowsError(try FirmwareCatalog.loadExternal(data: raw, name: "renamed.bin", isTFT: false))
+
+        let resume = FirmwareResume(kind: .tftStock, profile: .mmax2, transport: .wifi, sha256: asset.sha256)
+        XCTAssertTrue(resume.matches(customDIS: nil, customTFT: nil))
+        for old in [FirmwareCatalog.mmax2TftReference, FirmwareCatalog.mmax2TftCardToggle] {
+            let renamed = try FirmwareCatalog.loadExternal(data: FirmwareCatalog.load(old), name: "0262.bin", isTFT: true)
+            XCTAssertTrue(renamed.isMMAX2Reference)
+            XCTAssertFalse(renamed.isMMAX2TftStock)
+            XCTAssertEqual(renamed.knownLabel, old.label)
+            let other = FirmwareResume(kind: .tftStock, profile: .mmax2, transport: .wifi, sha256: old.sha256)
+            XCTAssertFalse(other.matches(customDIS: nil, customTFT: nil))
+        }
     }
 
     func testMzMixThemesMatchUpstreamAndResumeOnlyTheSameBIN() throws {

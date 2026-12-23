@@ -867,3 +867,75 @@ final class TftWiFiConnectionRetryTests: XCTestCase {
         }
     }
 }
+
+// 只检查原包在客户端的序列化。到 VERIFY 即停，不模拟仪表是否接受该固件。
+private final class OriginalBINReceiver: TftTcpConnection {
+    enum End: Error { case atVerify, invalid }
+    private let expected: Data
+    private var parser = RequestStream()
+    private var pending: [Data] = []
+    private var began = false
+    private(set) var received = Data()
+    private(set) var writes = 0
+    private(set) var tail = 0
+    private(set) var acks = 0
+
+    init(_ expected: Data) { self.expected = expected }
+    func open() async throws {}
+    func close() {}
+    func receive(timeout: TimeInterval?) async -> TftTcpChunk {
+        pending.isEmpty ? .timeout : .data(pending.removeFirst())
+    }
+
+    func send(_ data: Data) async throws {
+        parser.append(data)
+        while let frame = parser.next() {
+            let n = frame.u8(2)
+            guard ReferenceChecksum.of([UInt8](frame), from: 2, to: 7 + n) == frame.u16le(7 + n),
+                  frame.u8(3) == 0x3E, frame.u8(4) == 0x23 else { throw End.invalid }
+            let part = frame.slice(7, 7 + n)
+            switch frame.u8(5) {
+            case 7:
+                guard !began, n == 20, Int(part.u32le(0)) == expected.count,
+                      part.slice(4, 20) == md5(expected) else { throw End.invalid }
+                began = true
+                pending.append(Hex.data(try XCTUnwrap(Reference.fixture.vectors["begin_ok_reply"])))
+            case 8:
+                guard began, n > 0, n == min(128, expected.count - received.count),
+                      part == expected.slice(received.count, received.count + n),
+                      frame.u8(6) == writes % 128 else { throw End.invalid }
+                received.append(part)
+                writes += 1
+                tail = n
+                if writes % 128 == 0 || received.count == expected.count {
+                    pending.append(Hex.data(try XCTUnwrap(Reference.fixture.vectors["ack_127"])))
+                    acks += 1
+                }
+            case 9:
+                let sum = received.reduce(UInt64(0)) { $0 + UInt64($1) }
+                guard n == 4, received == expected,
+                      part.u32le(0) == ~UInt32(truncatingIfNeeded: sum) else { throw End.invalid }
+                throw End.atVerify
+            default:
+                throw End.invalid
+            }
+        }
+    }
+}
+
+extension TftWiFiOtaTransferTests {
+    func testMMAX2StockTFT262EveryPacketMatchesOriginalBIN() async throws {
+        let raw = try XCTUnwrap(FirmwareCatalog.readBundled(FirmwareCatalog.mmax2TftStock.fileName))
+        let firmware = try WriteKind.tftStock.loadData(profile: .mmax2, customDIS: nil, customTFT: nil)
+        let receiver = OriginalBINReceiver(raw)
+        do {
+            try await TftWiFiOTAClient.transfer(firmware: firmware, connection: receiver)
+            XCTFail("传输应止于校验请求")
+        } catch OriginalBINReceiver.End.atVerify {}
+        XCTAssertEqual(receiver.writes, 31_024)
+        XCTAssertEqual(receiver.acks, 243)
+        XCTAssertEqual(receiver.tail, 56)
+        XCTAssertEqual(receiver.received, raw)
+        XCTAssertEqual(sha256Hex(receiver.received), FirmwareCatalog.mmax2TftStock.sha256)
+    }
+}

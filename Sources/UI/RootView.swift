@@ -596,6 +596,10 @@ struct RootView: View {
                         if let label = firmware?.knownLabel {
                             Text("已识别：\(label)").font(.caption).foregroundStyle(.secondary)
                         }
+                        if firmware?.isMMAX2TftStock == true, model.authenticated,
+                           let reason = model.writeRestriction(.customTFT) {
+                            Text(reason).font(.caption).foregroundStyle(.orange)
+                        }
                     }
                     if let firmware, readingFirmware != target {
                         Text(firmware.containerStatus)
@@ -640,7 +644,7 @@ struct RootView: View {
 
     private var tftFirmwareSubtitle: String? {
         switch model.profile {
-        case .fz3_110, .fz330, .mzmax2025: return FirmwareCatalog.tftLabel(for: model.profile)
+        case .fz3_110, .fz330, .mzmax2025, .mmax2: return FirmwareCatalog.tftLabel(for: model.profile)
         default: return FirmwareCatalog.tft(for: model.profile)?.fileName
         }
     }
@@ -720,7 +724,8 @@ struct RootView: View {
                 if model.profile == .f2z110max {
                     Text("F2z 110 Max 的内置固件只有 DIS v2401。可选择自定义 TFT 文件。")
                 } else if model.profile == .mmax2 {
-                    Text("这两份包基于 M3 95C TFT，显示已在 QEMU 验证，MMAX2 110P 实车兼容性待验证。写入入口仅对已认证的 1RDA 车辆开放。")
+                    Text(FirmwareCatalog.mmax2TftStockNote)
+                    Text("两份 v2.5.17 参考包基于 M3 95C TFT，显示已在 QEMU 验证，MMAX2 110P 实车兼容性待验证。仅限已认证的 1RDA 车辆写入。")
                 } else if model.profile == .mzmix2024 {
                     Text(FirmwareCatalog.mzMixThemeWarning)
                 } else if !model.profile.hasTFT {

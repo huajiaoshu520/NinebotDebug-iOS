@@ -745,6 +745,9 @@ final class AppModel: ObservableObject {
         let targetInstructions: String
         if kind == .customDIS, customDIS?.isF2ZLighting == true {
             targetInstructions = F2ZLightingGenerator.warning
+        } else if (kind == .tftStock && selection.profile == .mmax2)
+                    || (kind == .customTFT && customTFT?.isMMAX2TftStock == true) {
+            targetInstructions = "请核对目标为 MMAX2 110P（1RDA）彩屏，将写入 TFT v2.6.2 原厂包。"
         } else if isCustom {
             let target = VehicleModelCatalog.displayName(selection.serial) ?? "前缀 \(connectedModelCode ?? "未知") 的车辆"
             targetInstructions = "请核对所选文件适用于【\(target)】的目标板。"
@@ -835,6 +838,11 @@ final class AppModel: ObservableObject {
         return true
     }
 
+    private var mmax2TftStockRestriction: String? {
+        guard connectedModelCode == "1RDA" else { return "TFT v2.6.2 原厂包仅限 1RDA 的 MMAX2 110P。" }
+        return profile == .mmax2 ? nil : "请先选择 MMAX2 110P 固件方案。"
+    }
+
     // 按钮、首次确认和真正开始写入共用同一套检查。常规方案允许手选，专用包单独核对。
     func writeRestriction(_ kind: WriteKind) -> String? {
         guard connected, authenticated, connectedDeviceID != nil, identity != nil else {
@@ -860,6 +868,10 @@ final class AppModel: ObservableObject {
                 guard kind.isTFT else { return "所选文件为 TFT 主题，不能写入 DIS。" }
                 return canUseMzMixControls ? nil : "该主题仅限 MZMIX2024（0WDA）。"
             }
+            if file.isMMAX2TftStock {
+                guard kind.isTFT else { return "TFT v2.6.2 原厂包不能写入 DIS。" }
+                return mmax2TftStockRestriction
+            }
             if file.isMMAX2Reference {
                 guard kind.isTFT else { return "所选文件为 TFT 参考包，不能写入 DIS。" }
                 return connectedModelCode == "1RDA" ? nil : "参考包仅限 1RDA 的 MMAX2 110P。"
@@ -877,6 +889,8 @@ final class AppModel: ObservableObject {
             return "F2z 110 Max 请选择 DIS v2401 方案。"
         }
         switch kind {
+        case .tftStock where profile == .mmax2:
+            return mmax2TftStockRestriction
         case .mmax2TftReference, .mmax2TftCardToggle:
             return connectedModelCode == "1RDA" ? nil : "参考包仅限 1RDA 的 MMAX2 110P。"
         case .disRescue:
@@ -1865,6 +1879,8 @@ enum WriteKind: String, Codable, CaseIterable {
             }
             let validation: String
             switch profile {
+            case .mmax2:
+                validation = "\n\n" + FirmwareCatalog.mmax2TftStockNote
             case .fz3_110, .fz330:
                 validation = "\n\n文件与 MZ3 30 原厂 v607 的 SHA-256 一致，\(profile.rawValue) 尚未实车刷写验证。"
             case .mzmax2025:
@@ -1881,6 +1897,9 @@ enum WriteKind: String, Codable, CaseIterable {
             }
             let recognition = file.knownLabel.map { "\n已识别：\($0)" } ?? ""
             var source = file.isMMAX2Reference ? "\n参考包基于 M3 95C，MMAX2 110P 实车兼容性待验证。" : ""
+            if file.isMMAX2TftStock {
+                source += "\n" + FirmwareCatalog.mmax2TftStockNote
+            }
             if file.isMzMixTheme {
                 source += "\n\(FirmwareCatalog.mzMixThemeWarning)"
             }

@@ -53,6 +53,49 @@ final class FirmwareSelectionTests: XCTestCase {
     }
 
     @MainActor
+    func testMMAX2StockTFT262ChecksVehicleAndConfirmsBothImportPaths() async throws {
+        let raw = try FirmwareCatalog.load(FirmwareCatalog.mmax2TftStock)
+        let file = try FirmwareCatalog.loadExternal(data: raw, name: "renamed.bin", isTFT: true)
+        for blocked in [vehicle("1RDA", authenticated: false), vehicle("1RDF"), vehicle("2PDA"),
+                        vehicle("0WDA"), vehicle("ZZZZ")] {
+            blocked.selectFirmwareProfile(.mmax2)
+            blocked.customTFT = file
+            XCTAssertNotNil(blocked.writeRestriction(.tftStock))
+            XCTAssertNotNil(blocked.writeRestriction(.customTFT))
+        }
+
+        for kind: WriteKind in [.tftStock, .customTFT] {
+            let model = vehicle("1RDA")
+            XCTAssertEqual(model.profile, .mmax2)
+            model.customTFT = file
+            model.customDIS = file
+            XCTAssertNotNil(model.writeRestriction(.customDIS))
+            XCTAssertNil(model.writeRestriction(kind))
+            model.requestWrite(kind, transport: .wifi)
+            let first = try XCTUnwrap(model.confirm)
+            XCTAssertTrue((first.title + first.message).contains("v2.6.2"))
+            XCTAssertTrue(first.message.contains("1RDA"))
+            XCTAssertTrue(first.message.contains("实车刷写待验证"))
+            XCTAssertFalse(first.message.contains("M3 95C"))
+            let second = expectation(description: "TFT 二次确认")
+            let subscription = model.$confirm.compactMap { $0 }.filter { $0.title == "二次确认" }
+                .sink { _ in second.fulfill() }
+            first.onConfirm()
+            await fulfillment(of: [second], timeout: 3)
+            subscription.cancel()
+            let last = try XCTUnwrap(model.confirm)
+            XCTAssertTrue(last.confirmLabel.contains("Wi-Fi"))
+            XCTAssertTrue(last.message.contains("1RDA"))
+            XCTAssertTrue(last.message.contains("v2.6.2"))
+            model.selectFirmwareProfile(.mz3_30)
+            XCTAssertNotNil(model.writeRestriction(.customTFT))
+            last.onConfirm()
+            XCTAssertEqual(model.alert?.title, "车辆或固件方案已改变")
+            XCTAssertFalse(model.busy)
+        }
+    }
+
+    @MainActor
     func testMzMixThemesRequireAuthenticated0WDAForBundledAndRenamedFiles() async throws {
         let eligible = vehicle("0WDA")
         let other = vehicle("1RDA")
@@ -151,7 +194,7 @@ final class FirmwareSelectionTests: XCTestCase {
             XCTAssertEqual(model.profile, profile)
             XCTAssertNil(model.writeRestriction(.disStock), profile.rawValue)
             XCTAssertEqual(model.writeRestriction(.disSpeed) == nil, FirmwareCatalog.speed(for: profile) != nil)
-            XCTAssertEqual(model.writeRestriction(.tftStock) == nil, profile.hasTFT)
+            XCTAssertEqual(model.writeRestriction(.tftStock) == nil, profile.hasTFT && profile != .mmax2, profile.rawValue)
         }
     }
 

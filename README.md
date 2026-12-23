@@ -123,6 +123,8 @@ TFT IAP、自定义固件导入、断点续传（TFT 协议返回 resumeIndex �
 
 写入任何固件前，App 会通过已认证的车辆蓝牙连接读取主电池电量。电量不高于 10% 或无法读取有效电量时，App 会弹窗并阻止写入。电池档位写入与恢复、诊断寄存器写入也使用这一门槛。
 
+MMAX2 110P 的「恢复 TFT 原厂」使用九号 OTA 的 v2.6.2 原包（`0262.bin`，3,971,000 字节）。推送车型由提供者确认为 `1RDA`。从自定义 TFT 入口选择同一文件时，App 按完整 SHA-256 识别，改名不影响识别。两种入口均要求选择 MMAX2 110P 方案并认证 `1RDA` 车辆。请先核对彩屏硬件和固件版本，尚未验证实车刷写。原有两份基于 M3 95C 的 v2.5.17 参考包继续单独列出。
+
 TFT 写入默认通过 Wi-Fi。App 在蓝牙认证后读取仪表热点信息，通过 TCP 传输固件。可先在 TFT 区域单独检查 TCP 连通性。检查时不发送固件，写入时会重新核对热点。
 在 TFT 区域可以手动选择蓝牙。热点或 TCP 连接在写入开始前失败时，可在提示中选择「改用蓝牙」，并重新确认写入。
 Wi-Fi 写入时需保持 App 在前台、蓝牙在线且已认证。写入前需完成两次确认，发送第一帧前会再次核对车辆和热点。
@@ -164,6 +166,7 @@ IAP CRC = ~sum(bytes)（逐字节求和取反，不是 CRC32）
 | DIS_..._display_full_v4_time_voltage_v2_index33_blueEncrypt.bin | eefcb3c7a4a13f29 |
 | MZ3_30_original.bin / _speed.bin | 05ce8df3… / 120cae28… |
 | MMAX2_110P_stock.bin / _speed.bin | 412b037f… / 0e463517… |
+| MMAX2_110P_TFT_v2.6.2_stock.bin | 3074f01c5d607b38 |
 | MZMIX25_stock.bin / _speed.bin | 10c06f9f… / c0023c8f… |
 | TFT_Z019CYX25E8C8297_v341_blueEncrypt.bin | 6610f143cc2c11b0 |
 
