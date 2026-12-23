@@ -15,9 +15,18 @@ struct FlashTabView: View {
 
     @State private var selectedBoard: FirmwareBoardTab = .dis
     @State private var showFirmwareChecks = false
+    @State private var showProfilePicker = false
 
     private var firmwareRows: [FirmwareAsset] {
         FirmwareCatalog.assets(for: model.profile)
+    }
+
+    private var disFirmwareRows: [FirmwareAsset] {
+        firmwareRows.filter { !$0.isTFT }
+    }
+
+    private var tftFirmwareRows: [FirmwareAsset] {
+        firmwareRows.filter { $0.isTFT }
     }
 
     private var verifiedCount: Int {
@@ -58,6 +67,11 @@ struct FlashTabView: View {
                 firmwareBoardSection
             }
             .navigationTitle("NinebotDebug")
+            .sheet(isPresented: $showProfilePicker) {
+                ProfilePickerSheet(selected: model.profile) { profile in
+                    model.selectFirmwareProfile(profile)
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     if model.connected {
@@ -332,18 +346,8 @@ struct FlashTabView: View {
 
     private var profileSection: some View {
         Section {
-            Menu {
-                ForEach(FirmwareProfile.allCases) { profile in
-                    Button {
-                        model.selectFirmwareProfile(profile)
-                    } label: {
-                        if profile == model.profile {
-                            Label(profile.rawValue, systemImage: "checkmark")
-                        } else {
-                            Text(profile.rawValue)
-                        }
-                    }
-                }
+            Button {
+                showProfilePicker = true
             } label: {
                 HStack {
                     Label {
@@ -355,9 +359,9 @@ struct FlashTabView: View {
                     Text(model.profile.rawValue)
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.primary)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
                 }
                 .contentShape(Rectangle())
             }
@@ -380,19 +384,26 @@ struct FlashTabView: View {
             }
 
             DisclosureGroup(isExpanded: $showFirmwareChecks.animation()) {
-                ForEach(firmwareRows, id: \.fileName) { asset in
-                    let check = checkPresentation(asset)
-                    let label = asset.fileName == FirmwareCatalog.mz3StockTft.fileName
-                        ? FirmwareCatalog.tftLabel(for: model.profile) ?? asset.label
-                        : asset.label
-                    HStack(spacing: 10) {
-                        Image(systemName: check.icon)
-                            .foregroundStyle(check.color)
-                        Text(label).font(.subheadline)
-                        Spacer()
-                        Text(asset.storage == .verificationOnly && check.label == "已校验" ? "哈希已校验" : check.label)
-                            .font(.caption)
-                            .foregroundStyle(check.color)
+                if !disFirmwareRows.isEmpty {
+                    firmwareGroupHeader(
+                        "DIS 仪表固件",
+                        symbol: "cpu",
+                        tint: .blue,
+                        rows: disFirmwareRows
+                    )
+                    ForEach(disFirmwareRows, id: \.fileName) { asset in
+                        firmwareCheckRow(asset)
+                    }
+                }
+                if !tftFirmwareRows.isEmpty {
+                    firmwareGroupHeader(
+                        "TFT 彩屏固件",
+                        symbol: "display",
+                        tint: .purple,
+                        rows: tftFirmwareRows
+                    )
+                    ForEach(tftFirmwareRows, id: \.fileName) { asset in
+                        firmwareCheckRow(asset)
                     }
                 }
                 Button {
@@ -604,6 +615,44 @@ struct FlashTabView: View {
 
     // MARK: - 辅助方法
 
+    private func firmwareGroupHeader(
+        _ title: String,
+        symbol: String,
+        tint: Color,
+        rows: [FirmwareAsset]
+    ) -> some View {
+        let passed = rows.filter { model.checks[$0.fileName] == "OK" }.count
+        return HStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(tint)
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(tint)
+            Spacer()
+            Text("\(passed)/\(rows.count)")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+        .padding(.top, 2)
+    }
+
+    private func firmwareCheckRow(_ asset: FirmwareAsset) -> some View {
+        let check = checkPresentation(asset)
+        let label = asset.fileName == FirmwareCatalog.mz3StockTft.fileName
+            ? FirmwareCatalog.tftLabel(for: model.profile) ?? asset.label
+            : asset.label
+        return HStack(spacing: 10) {
+            Image(systemName: check.icon)
+                .foregroundStyle(check.color)
+            Text(label).font(.subheadline)
+            Spacer()
+            Text(asset.storage == .verificationOnly && check.label == "已校验" ? "哈希已校验" : check.label)
+                .font(.caption)
+                .foregroundStyle(check.color)
+        }
+    }
+
     private func checkPresentation(_ asset: FirmwareAsset) -> (icon: String, label: String, color: Color) {
         switch model.checks[asset.fileName] {
         case nil: return ("clock", "待校验", .secondary)
@@ -713,6 +762,54 @@ struct FlashTabView: View {
                     }
                 }
                 .padding(.vertical, 2)
+            }
+        }
+    }
+}
+
+private struct ProfilePickerSheet: View {
+    let selected: FirmwareProfile
+    let onSelect: (FirmwareProfile) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        CompatNavigationStack {
+            List {
+                ForEach(FirmwareProfile.allCases) { profile in
+                    Button {
+                        onSelect(profile)
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(profile.rawValue)
+                                    .font(.body)
+                                    .foregroundStyle(.primary)
+                                Text(profile.subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 8)
+                            if profile == selected {
+                                Image(systemName: "checkmark")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("选择目标车型")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") {
+                        dismiss()
+                    }
+                }
             }
         }
     }
