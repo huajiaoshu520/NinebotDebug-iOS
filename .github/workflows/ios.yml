@@ -22,7 +22,7 @@ permissions:
 jobs:
   build-ipa:
     name: 测试并打包 NinebotDebug IPA
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 55
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
