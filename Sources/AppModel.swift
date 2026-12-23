@@ -10,6 +10,7 @@ struct ConfirmState: Identifiable {
     let confirmLabel: String
     let destructive: Bool
     let onConfirm: () -> Void
+    var onCancel: (() -> Void)? = nil
 }
 
 enum AppearanceMode: String, CaseIterable, Identifiable {
@@ -137,6 +138,7 @@ final class AppModel: ObservableObject {
     @Published var profile: FirmwareProfile = .untested {
         didSet {
             guard profile != oldValue else { return }
+            cancelHotspotPreparation()
             writeRequestID = UUID()
             stopPowerPolling()
             displayCapEnabled = nil
@@ -146,14 +148,20 @@ final class AppModel: ObservableObject {
 
     // 固件
     @Published var customDIS: CustomFirmware?
-    @Published var customTFT: CustomFirmware?
+    @Published var customTFT: CustomFirmware? {
+        didSet { cancelHotspotPreparation() }
+    }
     @Published var tftWriteTransport: TftWriteTransport = .wifi
     @Published var tftHotspotRecovery: TftHotspotRecovery?
+    private var afterTftDismissal: (() -> Void)?
     @Published var checks: [String: String] = [:]
 
     // 操作
     @Published var busy = false
+    @Published private(set) var preparingTFT = false
     @Published private(set) var writingFirmware = false
+    let upgradeNetwork: TftUpgradeNetwork
+    private var pendingHotspotConfirmation: (id: UUID, answer: CheckedContinuation<Bool, Never>)?
     @Published private(set) var interruptedWrite: FirmwareResume?
     @Published private(set) var canStopTFT = false
     private let resumeStore: FirmwareResumeStore?
@@ -191,7 +199,9 @@ final class AppModel: ObservableObject {
 
     private let disclaimerKey = "ninebot.disclaimer.accepted.v1"
 
-    init(logStore: SessionLogStore? = nil, resumeStore: FirmwareResumeStore? = nil) {
+    init(logStore: SessionLogStore? = nil, resumeStore: FirmwareResumeStore? = nil,
+         upgradeNetwork: TftUpgradeNetwork = TftUpgradeNetwork()) {
+        self.upgradeNetwork = upgradeNetwork
         self.resumeStore = resumeStore
         self.logStore = logStore
         let defaults = UserDefaults.standard
@@ -336,6 +346,7 @@ final class AppModel: ObservableObject {
     }
 
     private func resetConnection() {
+        cancelHotspotPreparation()
         sessionTask?.cancel()
         sessionTask = nil
         batteryProfile = BatteryProfileState()
@@ -414,6 +425,7 @@ final class AppModel: ObservableObject {
 
     var canRunMaintenance: Bool {
         vehicleSession != nil && isOperationIdle && confirm == nil && tftHotspotRecovery == nil
+            && afterTftDismissal == nil
     }
 
     private func keepAlive(_ session: VehicleSession) async {
@@ -697,7 +709,7 @@ final class AppModel: ObservableObject {
                 : "内置固件已变化。请忽略这条记录，重新选择并核对固件。")
             return
         }
-        // 继续仍须走原有的两次确认、车辆限制、固件校验及电量检查。
+        // 继续仍须重新核对通道、车辆、固件和电量，并由用户确认升级。
         selectFirmwareProfile(target)
         requestWrite(record.kind, transport: record.transport)
     }
@@ -729,17 +741,7 @@ final class AppModel: ObservableObject {
         let request = kind.describe(profile: selection.profile,
                                     customDIS: customDIS,
                                     customTFT: customTFT)
-        let transportInstructions: String
-        let manualConfirmation: String
-        if let manualHotspot, manualHotspot.verification == .userConfirmedSSID {
-            manualConfirmation = "\n\n系统无法核对热点。请再次确认设置中的已连接热点为「\(manualHotspot.info.ssid)」。"
-            transportInstructions = manualConfirmation
-        } else {
-            manualConfirmation = ""
-            transportInstructions = manualHotspot == nil
-                ? (tftTransport.map { "\n\n\($0.instructions)" } ?? "")
-                : "\n\n将核对已手动加入的仪表热点，再通过 Wi-Fi 写入。"
-        }
+        let transportInstructions = tftTransport.map { "\n\n\($0.instructions)" } ?? ""
         let isCustom = kind == .customDIS || kind == .customTFT
         let warning = isCustom ? nil : firmwareProfileWarning
         let targetInstructions: String
@@ -753,6 +755,15 @@ final class AppModel: ObservableObject {
             targetInstructions = "请核对所选文件适用于【\(target)】的目标板。"
         } else {
             targetInstructions = warning ?? "请核对目标车型为【\(selection.profile.rawValue)】。"
+        }
+        if tftTransport == .wifi {
+            // 点写入只请求连接。保留文件、车型和风险提示，到热点核对通过后再确认升级。
+            let notice = [request.title, request.message, targetInstructions,
+                          "升级时请保持 App 在前台，保持车辆供电。写错板型或断电可能导致仪表无法启动。"]
+                .joined(separator: "\n\n")
+            executeWrite(kind, selection: selection, tftTransport: .wifi,
+                         manualHotspot: manualHotspot, wifiNotice: notice)
+            return
         }
         confirm = ConfirmState(
             title: "确认写入：\(request.title)",
@@ -768,12 +779,12 @@ final class AppModel: ObservableObject {
                           self.validateWrite(kind) else { return }
                     self.confirm = ConfirmState(
                         title: "二次确认",
-                        message: "\(request.title)\n\n\(targetInstructions) 写入时保持车辆供电。写错板型或断电可能导致仪表无法启动。\(manualConfirmation)",
+                        message: "\(request.title)\n\n\(targetInstructions) 写入时保持车辆供电。写错板型或断电可能导致仪表无法启动。",
                         confirmLabel: tftTransport.map { "通过 \($0.rawValue) 写入" } ?? "确认写入",
                         destructive: true,
                         onConfirm: { [weak self] in
                             guard let self else { return }
-                            self.executeWrite(kind, selection: selection, tftTransport: tftTransport, manualHotspot: manualHotspot)
+                            self.executeWrite(kind, selection: selection, tftTransport: tftTransport)
                         }
                     )
                 }
@@ -940,8 +951,50 @@ final class AppModel: ObservableObject {
         return reading.connection
     }
 
+    func cancelHotspotPreparation() {
+        afterTftDismissal = nil
+        if preparingTFT { firmwareTask?.cancel() }
+        if let pending = pendingHotspotConfirmation {
+            answerHotspotConfirmation(pending.id, accepted: false)
+        }
+    }
+
+    private func answerHotspotConfirmation(_ id: UUID, accepted: Bool) {
+        guard let pending = pendingHotspotConfirmation, pending.id == id else { return }
+        pendingHotspotConfirmation = nil
+        confirm = nil
+        pending.answer.resume(returning: accepted)
+    }
+
+    /// 每次弹窗使用独立标识，过期按钮和正在取消的任务不能批准下一次传输。
+    func confirmAfterJoining(_ title: String, message: String, destructive: Bool,
+                             hotspot: TftWiFiInfo, mode: TftWiFiNetwork.JoinMode) async throws {
+        try Task.checkCancellation()
+        guard confirm == nil, pendingHotspotConfirmation == nil else { throw CancellationError() }
+        let network = mode.verification == .userConfirmedSSID
+            ? "系统未提供 Wi-Fi 名称。请再次核对设置中已连接「\(hotspot.ssid)」。"
+            : "已连接仪表 Wi-Fi「\(hotspot.ssid)」。"
+        let id = UUID()
+        let accepted = await withTaskCancellationHandler {
+            await withCheckedContinuation { answer in
+                pendingHotspotConfirmation = (id, answer)
+                confirm = ConfirmState(
+                    title: title, message: network + "\n\n" + message,
+                    confirmLabel: title, destructive: destructive,
+                    onConfirm: { [weak self] in self?.answerHotspotConfirmation(id, accepted: true) },
+                    onCancel: { [weak self] in self?.answerHotspotConfirmation(id, accepted: false) }
+                )
+            }
+        } onCancel: { [weak self] in
+            Task { @MainActor in self?.answerHotspotConfirmation(id, accepted: false) }
+        }
+        guard accepted else { throw CancellationError() }
+        try Task.checkCancellation()
+    }
+
     private func executeWrite(
-        _ kind: WriteKind, selection: WriteSelection, tftTransport: TftWriteTransport?, manualHotspot: ManualTftHotspot?
+        _ kind: WriteKind, selection: WriteSelection, tftTransport: TftWriteTransport?,
+        manualHotspot: ManualTftHotspot? = nil, wifiNotice: String? = nil
     ) {
         guard authenticated, writeSelection(for: kind) == selection else {
             alert = AlertState(title: "车辆或固件方案已改变", message: "请重新确认要写入的固件。")
@@ -949,32 +1002,49 @@ final class AppModel: ObservableObject {
         }
         guard validateWrite(kind), let writeSession = vehicleSession else { return }
         busy = true
-        writingFirmware = true
+        preparingTFT = tftTransport == .wifi
+        writingFirmware = !preparingTFT
         progress = 0
-        otaStartedAt = Date()
-        otaLastAt = nil
-        otaLastPacket = 0
-        otaMsPerPacket = 0
         progressDetail = ""
-        stage = "正在读取车辆电量…"
+        stage = preparingTFT ? "正在连接仪表 Wi-Fi…" : "正在读取车辆电量…"
         firmwareTask = Task { [self] in
+            let idleTimerWasDisabled = UIApplication.shared.isIdleTimerDisabled
             UIApplication.shared.isIdleTimerDisabled = true
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             defer {
                 closeStopPrompt()
                 firmwareTask = nil
                 transferRecord = nil
                 refreshInterruptedWrite()
+                preparingTFT = false
                 writingFirmware = false
                 busy = false
-                UIApplication.shared.isIdleTimerDisabled = false
+                UIApplication.shared.isIdleTimerDisabled = idleTimerWasDisabled
             }
-            var wifiPreparing = false
+            var wifiPreparing = tftTransport == .wifi
             var recoveryHotspot: TftWiFiInfo?
-            do {
+            var restoreDisplay = false
+            let mode = manualHotspot?.mode ?? .automatic
+
+            @MainActor func checkTarget() throws {
+                try Task.checkCancellation()
+                guard vehicleSession == writeSession, writeSelection(for: kind) == selection else {
+                    throw BLEError.message("车辆或固件方案已改变，请重新确认后再写入")
+                }
+                if let reason = writeRestriction(kind) { throw BLEError.message(reason) }
+            }
+
+            @MainActor func transmit(hotspot: TftWiFiInfo?) async throws {
+                try checkTarget()
+                preparingTFT = false
+                writingFirmware = true
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                otaStartedAt = Date()
+                otaLastAt = nil
+                otaLastPacket = 0
+                otaMsPerPacket = 0
+                stage = "正在读取车辆电量…"
                 let connection = try await checkFirmwareWriteBattery(kind, selection: selection)
                 // 仅恢复刷写前确认开启的设置。状态未知时不代替用户开启。
-                var restoreDisplay = false
                 if canUseMzMixControls {
                     let reply = try? await client.sendDiagnostic(DisplayCap.readRequest(), session: writeSession,
                                                                   timeout: 2, matches: DisplayCap.isReply)
@@ -1026,33 +1096,17 @@ final class AppModel: ObservableObject {
                 }
                 switch tftTransport {
                 case .wifi:
-                    wifiPreparing = true
-                    let hotspot: TftWiFiInfo
-                    let mode = manualHotspot?.mode ?? .automatic
-                    if let manualHotspot {
-                        hotspot = manualHotspot.info
-                    } else {
-                        hotspot = try await client.readTftWiFiInfo(onStage: onStage)
-                    }
-                    recoveryHotspot = hotspot
-                    guard authenticated, writeSelection(for: kind) == selection else {
-                        throw BLEError.message("蓝牙连接在读取仪表热点信息后中断，请重新认证再写入")
-                    }
-                    try await TftWiFiNetwork.withHotspot(hotspot, mode: mode, onStage: onStage) {
-                        guard self.authenticated, self.writeSelection(for: kind) == selection else {
-                            throw BLEError.message("车辆或固件方案已改变，请重新确认后再写入")
-                        }
-                        try await TftWiFiOTAClient().write(
-                            firmware: firmware, host: hotspot.host,
-                            validateConnection: {
-                                try await TftWiFiNetwork.verifyCurrentHotspot(hotspot, allowing: mode.verification)
-                                try await self.checkFirmwareWriteBattery(kind, selection: selection, expectedConnection: connection)
-                            },
-                            onBegin: { wifiPreparing = false },
-                            onTransferStart: onTransferStart, onFinalizing: onFinalizing,
-                            onStage: onStage, onProgress: onProgress
-                        )
-                    }
+                    guard let hotspot else { throw CancellationError() }
+                    try await TftWiFiOTAClient().write(
+                        firmware: firmware, host: hotspot.host,
+                        validateConnection: {
+                            try await TftWiFiNetwork.verifyCurrentHotspot(hotspot, allowing: mode.verification)
+                            try await self.checkFirmwareWriteBattery(kind, selection: selection, expectedConnection: connection)
+                        },
+                        onBegin: { wifiPreparing = false },
+                        onTransferStart: onTransferStart, onFinalizing: onFinalizing,
+                        onStage: onStage, onProgress: onProgress
+                    )
                 case .bluetooth:
                     try await client.writeTFT(firmware: firmware, expectedConnection: connection,
                                               onTransferStart: onTransferStart, onFinalizing: onFinalizing,
@@ -1062,6 +1116,41 @@ final class AppModel: ObservableObject {
                                               expectedConnection: connection, onTransferStart: onTransferStart,
                                               onStage: onStage, onProgress: onProgress)
                 }
+            }
+
+            do {
+                if tftTransport == .wifi {
+                    guard let wifiNotice else { throw CancellationError() }
+                    let log: (String) -> Void = { [weak self] text in
+                        Task { @MainActor in
+                            guard let self, self.preparingTFT, self.writeRequestID == selection.requestID else { return }
+                            self.appendLog("[TFT Wi-Fi] \(text)")
+                        }
+                    }
+                    try checkTarget()
+                    let hotspot: TftWiFiInfo
+                    if let manualHotspot {
+                        hotspot = manualHotspot.info
+                    } else {
+                        hotspot = try await upgradeNetwork.read(client, log)
+                    }
+                    recoveryHotspot = hotspot
+                    try checkTarget()
+                    // 自动加入的配置在闭包退出时移除。确认和传输必须共用这一次连接。
+                    try await upgradeNetwork.withHotspot(hotspot, mode, log) {
+                        try checkTarget()
+                        self.stage = "等待确认升级"
+                        self.appendLog("[TFT Wi-Fi] 已核对热点，等待确认升级，尚未发送固件")
+                        try await self.confirmAfterJoining("确认升级", message: wifiNotice, destructive: true,
+                                                           hotspot: hotspot, mode: mode)
+                        try checkTarget()
+                        try await self.upgradeNetwork.verify(hotspot, mode.verification)
+                        try await transmit(hotspot: hotspot)
+                    }
+                } else {
+                    try await transmit(hotspot: nil)
+                }
+                guard writingFirmware else { throw CancellationError() }
                 resumeStore?.remove(for: writeSession.serial)
                 mz3SpeedDisplay = nil
                 displayCapEnabled = nil
@@ -1080,6 +1169,11 @@ final class AppModel: ObservableObject {
                 if displayRestore.schedule(after: writeSession, wasEnabled: restoreDisplay) {
                     appendLog("[F7] 刷写前表显修复已开启，同车重连并认证后将恢复")
                 }
+            } catch where preparingTFT && (Task.isCancelled || error is CancellationError ||
+                                           (error as? TftWiFiNetwork.JoinError) == .userDenied) {
+                stage = "已取消升级，未发送固件"
+                if vehicleSession == writeSession { status = stage }
+                appendLog("[TFT Wi-Fi] \(stage)")
             } catch is CancellationError where Task.isCancelled && kind.isTFT {
                 stage = "已停止 TFT 写入"
                 progressDetail = ""
@@ -1093,23 +1187,20 @@ final class AppModel: ObservableObject {
                 appendLog("[电量] \(status)")
                 alert = AlertState(title: batteryError.title, message: status)
             } catch {
-                stage = "写入失败"
+                stage = preparingTFT ? "升级准备失败，未发送固件" : "写入失败"
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
                 status = error.localizedDescription
-                appendLog("===== 写入失败：\(error.localizedDescription) =====")
+                appendLog("===== \(stage)：\(error.localizedDescription) =====")
                 if wifiPreparing, !(error is CancellationError), authenticated, writeSelection(for: kind) == selection {
                     offerTftRecovery(kind, selection: selection, hotspot: recoveryHotspot, error: error)
                 } else {
-                    alert = AlertState(title: "写入中断", message: error.localizedDescription)
+                    alert = AlertState(title: preparingTFT ? "未开始升级" : "写入中断", message: error.localizedDescription)
                 }
             }
         }
     }
 
     private func offerTftRecovery(_ kind: WriteKind, selection: WriteSelection, hotspot: TftWiFiInfo?, error: Error) {
-        let useBluetooth: () -> Void = { [weak self] in
-            self?.confirmTftRetry(kind, selection: selection, transport: .bluetooth)
-        }
         if let hotspot {
             tftHotspotRecovery = TftHotspotRecovery(
                 hotspot: hotspot, error: error,
@@ -1117,25 +1208,38 @@ final class AppModel: ObservableObject {
                     self?.confirmTftRetry(kind, selection: selection, transport: .wifi,
                                           manualHotspot: ManualTftHotspot(info: hotspot, verification: verification))
                 },
-                onUseBluetooth: useBluetooth
+                onUseBluetooth: { [weak self] in
+                    self?.confirmTftRetry(kind, selection: selection, transport: .bluetooth)
+                }
             )
         } else {
             alert = AlertState(title: "TFT Wi-Fi 连接失败", message: error.localizedDescription,
-                               action: .init(label: "改用蓝牙", run: useBluetooth))
+                               action: .init(label: "改用蓝牙") { [weak self] in
+                guard let self, self.authenticated, self.writeSelection(for: kind) == selection else { return }
+                self.requestWrite(kind, transport: .bluetooth)
+            })
         }
     }
 
     private func confirmTftRetry(
         _ kind: WriteKind, selection: WriteSelection, transport: TftWriteTransport, manualHotspot: ManualTftHotspot? = nil
     ) {
-        tftHotspotRecovery = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+        guard tftHotspotRecovery != nil, writeSelection(for: kind) == selection else { return }
+        // 保留本次操作直到手动连接页完全关闭，避免保活和弹窗抢占。
+        afterTftDismissal = { [weak self] in
             guard let self, self.authenticated, self.writeSelection(for: kind) == selection else {
                 self?.alert = AlertState(title: "车辆或固件方案已改变", message: "请重新确认要写入的固件。")
                 return
             }
             self.requestWrite(kind, transport: transport, manualHotspot: manualHotspot)
         }
+        tftHotspotRecovery = nil
+    }
+
+    func tftHotspotSheetDismissed() {
+        let retry = afterTftDismissal
+        afterTftDismissal = nil
+        retry?()
     }
 
     func setHandleLight(_ color: Color) {

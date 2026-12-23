@@ -41,12 +41,12 @@ final class FirmwareResumeTests: XCTestCase {
     }
 
     @MainActor
-    func testReviewRequiresSameAuthenticatedVehicleAndTwoConfirmations() async throws {
+    func testReviewRequiresSameAuthenticatedVehicleAndNewHotspotApproval() async throws {
         let storage = store()
         let record = FirmwareResume(kind: .mmax2TftReference, profile: .mmax2, transport: .wifi,
                                     sha256: FirmwareCatalog.mmax2TftReference.sha256)
         storage.save(record, for: serial)
-        let model = AppModel(resumeStore: storage)
+        let model = AppModel(resumeStore: storage, upgradeNetwork: UpgradeHotspotStub().network)
         let (id, generation) = identify(model, serial: serial)
         XCTAssertNil(model.interruptedWrite)
         model.client.onAuthenticated?(UUID())
@@ -56,14 +56,14 @@ final class FirmwareResumeTests: XCTestCase {
         XCTAssertNil(model.confirm)
         model.tftWriteTransport = .bluetooth
         model.reviewInterruptedWrite()
-        let first = try XCTUnwrap(model.confirm)
-        XCTAssertTrue(first.message.contains("Wi-Fi"))
-        first.onConfirm()
-        try await Task.sleep(nanoseconds: 500_000_000)
-        XCTAssertEqual(model.confirm?.title, "二次确认")
-        XCTAssertEqual(model.confirm?.confirmLabel, "通过 Wi-Fi 写入")
+        XCTAssertNil(model.confirm)
+        let approval = try await waitForHotspotPrompt(model)
+        XCTAssertTrue(approval.message.contains("Wi-Fi"))
         XCTAssertFalse(model.writingFirmware)
         model.client.onDisconnected?(id, "断开")
+        approval.onConfirm()
+        try await waitUntilIdle(model)
+        XCTAssertEqual(storage.load(for: serial), record)
         XCTAssertNil(model.interruptedWrite)
         XCTAssertNil(model.confirm)
         let (other, otherGeneration) = identify(model, serial: serial + "1")
@@ -83,7 +83,7 @@ final class FirmwareResumeTests: XCTestCase {
             let storage = store()
             storage.save(FirmwareResume(kind: .mmax2TftReference, profile: .mmax2, transport: .wifi,
                                         sha256: hash), for: target)
-            let model = AppModel(resumeStore: storage)
+            let model = AppModel(resumeStore: storage, upgradeNetwork: UpgradeHotspotStub().network)
             let (_, generation) = identify(model, serial: target)
             model.client.onAuthenticated?(generation)
             model.reviewInterruptedWrite()
@@ -95,12 +95,12 @@ final class FirmwareResumeTests: XCTestCase {
     }
 
     @MainActor
-    func testCustomResumeChecksOriginalBytesBeforeConfirmation() async {
+    func testCustomResumeChecksOriginalBytesBeforeConfirmation() async throws {
         let storage = store()
         let original = Data([1, 2, 3])
         let hash = sha256Hex(original)
         storage.save(FirmwareResume(kind: .customTFT, profile: .mmax2, transport: .wifi, sha256: hash), for: serial)
-        let model = AppModel(resumeStore: storage)
+        let model = AppModel(resumeStore: storage, upgradeNetwork: UpgradeHotspotStub().network)
         let (_, generation) = identify(model, serial: serial)
         model.client.onAuthenticated?(generation)
         model.reviewInterruptedWrite()
@@ -114,8 +114,12 @@ final class FirmwareResumeTests: XCTestCase {
         model.alert = nil
         model.customTFT = CustomFirmware(name: "other.bin", data: original, sha256: hash, knownLabel: nil, containerChecked: false)
         model.reviewInterruptedWrite()
-        XCTAssertNotNil(model.confirm)
+        let prompt = try await waitForHotspotPrompt(model)
+        XCTAssertTrue(prompt.message.contains("other.bin"))
         XCTAssertFalse(model.writingFirmware)
+        prompt.onCancel?()
+        try await waitUntilIdle(model)
+        XCTAssertNotNil(storage.load(for: serial))
     }
 
     func testRetiredImagesBlockedInBothImporters() {

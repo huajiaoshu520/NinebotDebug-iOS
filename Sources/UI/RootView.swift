@@ -45,9 +45,21 @@ struct RootView: View {
                 logSection
                 aboutSection
             }
-            .disabled(model.writingFirmware)
+            .disabled(model.writingFirmware || model.preparingTFT)
             .safeAreaInset(edge: .top, spacing: 0) {
-                if model.writingFirmware {
+                if model.preparingTFT {
+                    HStack {
+                        ProgressView().scaleEffect(0.8)
+                        Text(model.stage)
+                        Spacer()
+                        Button("取消") { model.cancelHotspotPreparation() }
+                            .buttonStyle(.bordered)
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .padding(.horizontal)
+                    .padding(.vertical, 10)
+                    .background(.ultraThinMaterial)
+                } else if model.writingFirmware {
                     HStack {
                         ProgressView().scaleEffect(0.8)
                         Text("固件写入中，请保持前台")
@@ -82,6 +94,7 @@ struct RootView: View {
             .onChange(of: model.vehicleSession) { _ in collapseControls() }
             .onChange(of: scenePhase) { phase in
                 if phase == .background {
+                    model.cancelHotspotPreparation()
                     model.stopPowerPolling()
                     model.saveLogsBeforeSuspension()
                 }
@@ -96,7 +109,7 @@ struct RootView: View {
                 primaryButton: state.destructive
                     ? .destructive(Text(state.confirmLabel)) { state.onConfirm() }
                     : .default(Text(state.confirmLabel)) { state.onConfirm() },
-                secondaryButton: .cancel(Text("取消"))
+                secondaryButton: .cancel(Text("取消"), action: state.onCancel)
             )
         }
         .sheet(isPresented: $model.showScanSheet) {
@@ -108,7 +121,7 @@ struct RootView: View {
                 firmwareImportTarget = nil
             }
         }
-        .sheet(item: $model.tftHotspotRecovery) { recovery in
+        .sheet(item: $model.tftHotspotRecovery, onDismiss: model.tftHotspotSheetDismissed) { recovery in
             TftManualHotspotView(hotspot: recovery.hotspot, failureMessage: recovery.failureMessage,
                                  localNetworkDenied: recovery.localNetworkDenied,
                                  onContinue: recovery.onContinue, onUseBluetooth: recovery.onUseBluetooth)
@@ -559,7 +572,7 @@ struct RootView: View {
         } footer: {
             if model.authenticated {
                 Text(model.selfTestOK == true
-                     ? "可手动选择固件型号。文件校验通过不代表车型兼容。写入前需确认两次，车辆电量须高于 \(FirmwareWriteBattery.cutoff)%。"
+                     ? "可手动选择固件型号。文件校验通过不代表车型兼容。车辆电量须高于 \(FirmwareWriteBattery.cutoff)%。"
                      : "协议自检未通过，写入不可用（在「关于」里运行）。")
             } else {
                 Text("可以先选择固件型号或本地文件，认证后才能写入。")
@@ -731,7 +744,9 @@ struct RootView: View {
                 } else if !model.profile.hasTFT {
                     Text("\(model.profile.rawValue) 无内置 TFT 固件，可选择自定义 TFT 文件。")
                 }
-                Text("写入前请确认固件适用于这块屏。")
+                Text(model.tftWriteTransport == .wifi
+                     ? "点写入后先连接仪表热点，核对固件并点「确认升级」后才会写入。"
+                     : "写入前请确认固件适用于这块屏。")
             }
             .font(.caption).foregroundStyle(.secondary)
         }

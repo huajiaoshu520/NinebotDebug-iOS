@@ -68,7 +68,10 @@ struct TftManualHotspotView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button("取消") {
+                        verification?.cancel()
+                        dismiss()
+                    }
                 }
             }
         }
@@ -79,6 +82,7 @@ struct TftManualHotspotView: View {
                 verificationError = nil
             }
         }
+        .interactiveDismissDisabled(verification != nil)
         .onDisappear { verification?.cancel() }
     }
 

@@ -60,8 +60,9 @@ enum TftWiFiNetwork {
             try await perform()
             return
         }
-        if matches(await NEHotspotNetwork.fetchCurrent(), hotspot) {
-            try Task.checkCancellation()
+        let current = await NEHotspotNetwork.fetchCurrent()
+        try Task.checkCancellation()
+        if matches(current, hotspot) {
             onStage("TFT Wi-Fi：已确认连接到仪表热点")
             try await perform()
             return

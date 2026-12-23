@@ -4,31 +4,152 @@ import XCTest
 
 final class FirmwareSelectionTests: XCTestCase {
     @MainActor
-    func testManualHotspotRetryShowsTargetTwiceAndDoesNotCarryOver() async throws {
-        let model = vehicle("1RDA")
-        let info = TftWiFiInfo(ssid: "DIRECT-test", passphrase: "test-only-password", host: "192.168.1.1")
-        let manual = ManualTftHotspot(info: info, verification: .userConfirmedSSID)
+    func testManualHotspotRetryShowsTargetOnlyForThisAttempt() async throws {
+        let link = UpgradeHotspotStub()
+        let model = vehicle("1RDA", network: link.network)
+        let manual = ManualTftHotspot(info: link.info, verification: .userConfirmedSSID)
         model.requestWrite(.mmax2TftReference, transport: .wifi, manualHotspot: manual)
-        let first = try XCTUnwrap(model.confirm)
-        XCTAssertTrue(first.message.contains(info.ssid))
-        XCTAssertFalse(first.message.contains(info.passphrase))
-        let second = expectation(description: "手动核对后仍需二次确认")
-        let subscription = model.$confirm.compactMap { $0 }.filter { $0.title == "二次确认" }
-            .sink { _ in second.fulfill() }
-        first.onConfirm()
-        await fulfillment(of: [second], timeout: 3)
-        subscription.cancel()
-        let last = try XCTUnwrap(model.confirm)
-        XCTAssertTrue(last.message.contains(info.ssid))
-        XCTAssertFalse(last.message.contains(info.passphrase))
-        XCTAssertTrue(last.confirmLabel.contains("Wi-Fi"))
-        XCTAssertFalse(model.busy)
-
-        model.confirm = nil
+        XCTAssertNil(model.confirm)
+        let prompt = try await waitForHotspotPrompt(model)
+        XCTAssertEqual(link.events, ["manual"])
+        XCTAssertTrue(prompt.message.contains(link.info.ssid))
+        XCTAssertTrue(prompt.message.contains("再次核对"))
+        XCTAssertFalse(prompt.message.contains(link.info.passphrase))
+        XCTAssertFalse(model.writingFirmware)
+        prompt.onCancel?()
+        try await waitUntilIdle(model)
         model.requestWrite(.mmax2TftReference, transport: .wifi)
-        let next = try XCTUnwrap(model.confirm)
-        XCTAssertFalse(next.message.contains(info.ssid))
-        XCTAssertFalse(model.busy)
+        let next = try await waitForHotspotPrompt(model)
+        XCTAssertFalse(next.message.contains("再次核对"))
+        XCTAssertEqual(link.events, ["manual", "leave", "read", "join"])
+        prompt.onConfirm() // 旧确认不能批准新请求
+        XCTAssertEqual(model.confirm?.id, next.id)
+        next.onCancel?()
+        try await waitUntilIdle(model)
+        XCTAssertFalse(link.events.contains("verify"))
+    }
+
+    @MainActor
+    func testSystemDenialAndBackgroundCancellationDoNotStartWriting() async throws {
+        for denied in [true, false] {
+            let link = UpgradeHotspotStub()
+            if denied { link.joinError = .userDenied }
+            let model = vehicle("1RDA", network: link.network)
+            model.requestWrite(.tftStock)
+            if !denied {
+                let prompt = try await waitForHotspotPrompt(model)
+                model.cancelHotspotPreparation()
+                prompt.onConfirm()
+            }
+            try await waitUntilIdle(model)
+            XCTAssertNil(model.confirm)
+            XCTAssertNil(model.alert)
+            XCTAssertNil(model.tftHotspotRecovery)
+            XCTAssertNil(model.interruptedWrite)
+            XCTAssertFalse(model.writingFirmware)
+            XCTAssertFalse(model.preparingTFT)
+            XCTAssertTrue(model.stage.contains("未发送固件"))
+            XCTAssertFalse(link.events.contains("verify"))
+            XCTAssertFalse(model.logLines.contains { $0.contains("开始写入") })
+        }
+    }
+
+    @MainActor
+    func testFailedJoinOffersManualInsteadOfSendingAndNeedsFreshApproval() async throws {
+        let link = UpgradeHotspotStub()
+        link.joinError = .configurationFailed(8)
+        let model = vehicle("1RDA", network: link.network)
+        model.requestWrite(.tftStock)
+        try await waitUntilIdle(model)
+        XCTAssertNil(model.confirm)
+        let recovery = try XCTUnwrap(model.tftHotspotRecovery)
+        link.joinError = nil
+        recovery.onContinue(.userConfirmedSSID)
+        XCTAssertFalse(model.canRunMaintenance)
+        XCTAssertNil(model.confirm)
+        model.tftHotspotSheetDismissed()
+        let prompt = try await waitForHotspotPrompt(model)
+        XCTAssertTrue(prompt.message.contains("再次核对"))
+        XCTAssertEqual(link.events, ["read","join","manual"])
+        prompt.onCancel?()
+        try await waitUntilIdle(model)
+        XCTAssertNil(model.tftHotspotRecovery)
+        XCTAssertFalse(link.events.contains("verify"))
+    }
+
+    @MainActor
+    func testCancelledManualRetryCannotStartAfterDismissal() async throws {
+        for duringDismissal in [true, false] {
+            let link = UpgradeHotspotStub()
+            link.joinError = .configurationFailed(8)
+            let model = vehicle("1RDA", network: link.network)
+            model.requestWrite(.tftStock)
+            try await waitUntilIdle(model)
+            let recovery = try XCTUnwrap(model.tftHotspotRecovery)
+            if duringDismissal {
+                recovery.onContinue(.userConfirmedSSID)
+                model.cancelHotspotPreparation()
+            } else {
+                model.tftHotspotRecovery = nil
+                recovery.onContinue(.userConfirmedSSID)
+            }
+            model.tftHotspotSheetDismissed()
+            XCTAssertTrue(model.canRunMaintenance)
+            XCTAssertNil(model.confirm)
+            XCTAssertEqual(link.events, ["read", "join"])
+        }
+    }
+
+    @MainActor
+    func testChangedNetworkAfterUpgradeConfirmationNeverStartsWrite() async throws {
+        let link = UpgradeHotspotStub()
+        link.verifyError = .differentNetwork
+        let model = vehicle("1RDA", network: link.network)
+        model.requestWrite(.tftStock)
+        let prompt = try await waitForHotspotPrompt(model)
+        XCTAssertEqual(link.events, ["read","join"])
+        XCTAssertTrue(model.busy && model.preparingTFT && !model.writingFirmware)
+        model.requestWrite(.mmax2TftReference)
+        XCTAssertEqual(model.confirm?.id, prompt.id)
+        model.confirm = nil // SwiftUI 可能先清空 binding
+        prompt.onConfirm()
+        prompt.onConfirm()
+        try await waitUntilIdle(model)
+        XCTAssertEqual(link.events, ["read","join","verify","leave"])
+        XCTAssertTrue(model.stage.contains("未发送固件"))
+        XCTAssertNotNil(model.tftHotspotRecovery)
+        XCTAssertFalse(model.logLines.contains { $0.contains("开始写入") })
+    }
+
+    @MainActor
+    func testConfirmedUpgradeStillRequiresBatteryAndReleasesHotspot() async throws {
+        let link = UpgradeHotspotStub()
+        let model = vehicle("1RDA", network: link.network)
+        model.requestWrite(.tftStock)
+        let prompt = try await waitForHotspotPrompt(model)
+        XCTAssertFalse(model.logLines.contains { $0.contains("[电量]") })
+        prompt.onConfirm()
+        try await waitUntilIdle(model)
+        XCTAssertEqual(link.events, ["read","join","verify","leave"])
+        // 没有真实蓝牙外设，电量读取必须阻止写入。
+        XCTAssertEqual(model.stage, "已阻止写入")
+        XCTAssertFalse(model.logLines.contains { $0.contains("开始写入") })
+        XCTAssertNil(model.interruptedWrite)
+    }
+
+    @MainActor
+    func testChangingFileInvalidatesPendingConfirmation() async throws {
+        let link = UpgradeHotspotStub()
+        let model = vehicle("1RDA", network: link.network)
+        model.customTFT = CustomFirmware(name: "a.bin", data: Data([1]), sha256: "", knownLabel: nil, containerChecked: false)
+        model.requestWrite(.customTFT)
+        let prompt = try await waitForHotspotPrompt(model)
+        XCTAssertTrue(prompt.message.contains("a.bin"))
+        model.customTFT = nil
+        prompt.onConfirm()
+        try await waitUntilIdle(model)
+        XCTAssertNil(model.confirm)
+        XCTAssertEqual(link.events, ["read","join","leave"])
     }
 
     @MainActor
@@ -72,26 +193,19 @@ final class FirmwareSelectionTests: XCTestCase {
             XCTAssertNotNil(model.writeRestriction(.customDIS))
             XCTAssertNil(model.writeRestriction(kind))
             model.requestWrite(kind, transport: .wifi)
-            let first = try XCTUnwrap(model.confirm)
-            XCTAssertTrue((first.title + first.message).contains("v2.6.2"))
-            XCTAssertTrue(first.message.contains("1RDA"))
-            XCTAssertTrue(first.message.contains("实车刷写待验证"))
-            XCTAssertFalse(first.message.contains("M3 95C"))
-            let second = expectation(description: "TFT 二次确认")
-            let subscription = model.$confirm.compactMap { $0 }.filter { $0.title == "二次确认" }
-                .sink { _ in second.fulfill() }
-            first.onConfirm()
-            await fulfillment(of: [second], timeout: 3)
-            subscription.cancel()
-            let last = try XCTUnwrap(model.confirm)
-            XCTAssertTrue(last.confirmLabel.contains("Wi-Fi"))
+            XCTAssertNil(model.confirm)
+            let last = try await waitForHotspotPrompt(model)
+            XCTAssertTrue(last.message.contains("实车刷写待验证"))
+            XCTAssertFalse(last.message.contains("M3 95C"))
+            XCTAssertTrue(last.message.contains("Wi-Fi"))
+            XCTAssertFalse(model.writingFirmware)
             XCTAssertTrue(last.message.contains("1RDA"))
             XCTAssertTrue(last.message.contains("v2.6.2"))
-            model.selectFirmwareProfile(.mz3_30)
+            model.profile = .mz3_30
             XCTAssertNotNil(model.writeRestriction(.customTFT))
             last.onConfirm()
-            XCTAssertEqual(model.alert?.title, "车辆或固件方案已改变")
-            XCTAssertFalse(model.busy)
+            try await waitUntilIdle(model)
+            XCTAssertTrue(model.stage.contains("未发送固件"))
         }
     }
 
@@ -123,9 +237,16 @@ final class FirmwareSelectionTests: XCTestCase {
     }
 
     @MainActor
-    func testMzMixThemeRequiresSecondConfirmationAndRechecksSelection() async throws {
+    func testMzMixThemeShowsRiskAfterJoinAndBluetoothKeepsTwoConfirmations() async throws {
         let model = vehicle("0WDA")
         model.requestWrite(.tftChiren, transport: .wifi)
+        let wifiPrompt = try await waitForHotspotPrompt(model)
+        XCTAssertTrue(wifiPrompt.message.contains(FirmwareCatalog.mzMixTftChiren.fileName))
+        XCTAssertTrue(wifiPrompt.message.contains("第三方"))
+        XCTAssertTrue(wifiPrompt.message.contains("v341"))
+        wifiPrompt.onCancel?()
+        try await waitUntilIdle(model)
+        model.requestWrite(.tftChiren, transport: .bluetooth)
         let first = try XCTUnwrap(model.confirm)
         XCTAssertTrue(first.message.contains(FirmwareCatalog.mzMixTftChiren.fileName))
         XCTAssertTrue(first.message.contains("第三方"))
@@ -137,7 +258,7 @@ final class FirmwareSelectionTests: XCTestCase {
         await fulfillment(of: [second], timeout: 3)
         subscription.cancel()
         let last = try XCTUnwrap(model.confirm)
-        XCTAssertTrue(last.confirmLabel.contains("Wi-Fi"))
+        XCTAssertTrue(last.confirmLabel.contains("蓝牙"))
         model.selectFirmwareProfile(.untested)
         last.onConfirm()
         XCTAssertEqual(model.alert?.title, "车辆或固件方案已改变")
@@ -163,10 +284,10 @@ final class FirmwareSelectionTests: XCTestCase {
 
     // 模拟身份回调，不扫描、不连接蓝牙设备。
     @MainActor
-    private func vehicle(_ code: String, authenticated: Bool = true) -> AppModel {
+    private func vehicle(_ code: String, authenticated: Bool = true, network: TftUpgradeNetwork? = nil) -> AppModel {
         let saved = UserDefaults.standard.string(forKey: "ninebot.profile")
         addTeardownBlock { UserDefaults.standard.set(saved, forKey: "ninebot.profile") }
-        let model = AppModel()
+        let model = AppModel(upgradeNetwork: network ?? UpgradeHotspotStub().network)
         let id = UUID()
         let serial = code + "0000000000"
         model.client.onRestoredConnection?(id, serial)
