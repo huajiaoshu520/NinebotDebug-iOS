@@ -10,6 +10,11 @@ on:
         type: string
         required: false
         default: ""
+      run_tests:
+        description: 打包前运行 iOS 模拟器单元测试（默认开启）
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: read
@@ -17,8 +22,11 @@ permissions:
 jobs:
   build-ipa:
     name: 测试并打包 NinebotDebug IPA
-    runs-on: macos-latest
-    timeout-minutes: 45
+    runs-on: macos-15-intel
+    timeout-minutes: 55
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -34,6 +42,7 @@ jobs:
           xcodegen generate
 
       - name: Run unit tests (iOS Simulator)
+        if: ${{ inputs.run_tests }}
         run: bash scripts/ci-unit-test.sh
 
       - name: Build unsigned Release IPA (arm64)
