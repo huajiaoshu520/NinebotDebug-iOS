@@ -44,7 +44,10 @@ workflows:
           BUILD=$(plutil -extract CFBundleVersion raw "$APP/Info.plist")
           BRANCH="${CM_BRANCH:-ui-redesign}"
           BRANCH="${BRANCH//\//-}"
-          IPA_NAME="NinebotDebug-${VERSION}-b${BUILD}-${BRANCH}-unsigned.ipa"
+          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+          BUILD_DATE="$(TZ=Asia/Shanghai date +%Y%m%d)"
+          BUILD_TAG="cm${CM_BUILD_NUMBER:-0}"
+          IPA_NAME="NinebotDebug-${VERSION}-b${BUILD}-${BRANCH}-${BUILD_DATE}-${BUILD_TAG}-${SHORT_SHA}-unsigned.ipa"
 
           rm -rf Payload out
           mkdir -p Payload out

@@ -69,7 +69,9 @@ jobs:
           BUILD=$(plutil -extract CFBundleVersion raw "$APP/Info.plist")
           BRANCH="${GITHUB_REF_NAME//\//-}"
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          IPA_NAME="NinebotDebug-${VERSION}-b${BUILD}-${BRANCH}-unsigned.ipa"
+          BUILD_DATE="$(TZ=Asia/Shanghai date +%Y%m%d)"
+          BUILD_TAG="gh${GITHUB_RUN_NUMBER}"
+          IPA_NAME="NinebotDebug-${VERSION}-b${BUILD}-${BRANCH}-${BUILD_DATE}-${BUILD_TAG}-${SHORT_SHA}-unsigned.ipa"
 
           rm -rf Payload out
           mkdir -p Payload out
@@ -80,7 +82,7 @@ jobs:
           SHA256=$(awk '{print $1}' "out/${IPA_NAME}.sha256")
           SIZE_MB=$(du -h "out/${IPA_NAME}" | awk '{print $1}')
 
-          echo "artifact_name=NinebotDebug-${VERSION}-b${BUILD}-${BRANCH}-unsigned" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=NinebotDebug-${VERSION}-b${BUILD}-${BRANCH}-${BUILD_DATE}-${BUILD_TAG}-${SHORT_SHA}-unsigned" >> "$GITHUB_OUTPUT"
 
           {
             echo "### NinebotDebug iOS 打包完成"
