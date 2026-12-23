@@ -8,7 +8,7 @@ jobs:
   # 加上模拟器编译和测试会超过时限。
   unit-test:
     name: Unit tests (iOS Simulator)
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -44,7 +44,7 @@ jobs:
 
   build:
     needs: unit-test
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
