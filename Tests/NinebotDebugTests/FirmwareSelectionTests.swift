@@ -1,5 +1,6 @@
 import Combine
 import XCTest
+import UIKit
 @testable import NinebotDebug
 
 final class FirmwareSelectionTests: XCTestCase {
@@ -607,5 +608,106 @@ final class FirmwareSelectionTests: XCTestCase {
             XCTAssertTrue(message.contains("v14 TFT R4"))
             XCTAssertTrue(message.contains("v19.4"))
         }
+    }
+
+    @MainActor
+    func testIdleTimerOwnerRestoresOnlyOnLastRelease() async {
+        let app = UIApplication.shared
+        let before = app.isIdleTimerDisabled
+        defer { app.isIdleTimerDisabled = before }
+        for previous in [false, true] {
+            app.isIdleTimerDisabled = previous
+            let first = ScreenAwake()
+            let second = ScreenAwake()
+            first.release()
+            first.release()
+            XCTAssertTrue(app.isIdleTimerDisabled)
+            app.isIdleTimerDisabled = false
+            ScreenAwake.reapplyIfNeeded()
+            XCTAssertTrue(app.isIdleTimerDisabled)
+            second.release()
+            XCTAssertEqual(app.isIdleTimerDisabled, previous)
+            app.isIdleTimerDisabled = false
+            ScreenAwake.reapplyIfNeeded()
+            XCTAssertFalse(app.isIdleTimerDisabled)
+        }
+    }
+
+    @MainActor
+    func testWiFiStockAndCustomStayAwakeThroughApprovalAndRestoreOnExit() async throws {
+        let app = UIApplication.shared
+        let before = app.isIdleTimerDisabled
+        defer { app.isIdleTimerDisabled = before }
+        for kind: WriteKind in [.tftStock, .customTFT] {
+            for previous in [false, true] {
+                app.isIdleTimerDisabled = previous
+                let link = UpgradeHotspotStub()
+                let model = vehicle("1RDA", network: link.network)
+                model.customTFT = CustomFirmware(name: "a.bin", data: Data([1]), sha256: "", knownLabel: nil, containerChecked: false)
+                model.requestWrite(kind, transport: .wifi)
+                XCTAssertTrue(app.isIdleTimerDisabled)
+                app.isIdleTimerDisabled = false // 模拟系统热点弹窗期间状态改变
+                let prompt = try await waitForHotspotPrompt(model)
+                XCTAssertTrue(app.isIdleTimerDisabled)
+                if kind == .customTFT { prompt.onCancel?() }
+                else { prompt.onConfirm() }
+                try await waitUntilIdle(model)
+                XCTAssertEqual(app.isIdleTimerDisabled, previous)
+                XCTAssertEqual(link.events.last, "leave")
+                XCTAssertFalse(model.logLines.contains { $0.contains("开始写入") })
+            }
+        }
+    }
+
+    @MainActor
+    func testBLEWritesStayAwakeAfterConfirmationUntilPreflightEnds() async throws {
+        let app = UIApplication.shared
+        let before = app.isIdleTimerDisabled
+        defer { app.isIdleTimerDisabled = before }
+        app.isIdleTimerDisabled = false
+        for kind: WriteKind in [.disStock, .customDIS, .tftStock, .customTFT] {
+            let model = vehicle("1RDA")
+            let file = CustomFirmware(name: "test.bin", data: Data([1]), sha256: "", knownLabel: nil, containerChecked: false)
+            model.customTFT = file
+            model.customDIS = file
+            model.requestWrite(kind, transport: .bluetooth)
+            let first = try XCTUnwrap(model.confirm)
+            let second = expectation(description: "二次确认")
+            let sub = model.$confirm.compactMap { $0 }.filter { $0.title == "二次确认" }
+                .sink { _ in second.fulfill() }
+            first.onConfirm()
+            await fulfillment(of: [second], timeout: 3)
+            sub.cancel()
+            XCTAssertFalse(app.isIdleTimerDisabled)
+            try XCTUnwrap(model.confirm).onConfirm()
+            XCTAssertTrue(model.writingFirmware)
+            XCTAssertTrue(app.isIdleTimerDisabled)
+            try await waitUntilIdle(model)
+            XCTAssertFalse(app.isIdleTimerDisabled)
+            XCTAssertEqual(model.stage, "已阻止写入")
+        }
+    }
+
+    @MainActor
+    func testManualRetryReacquiresIdleTimerAndBackgroundCancelReleasesIt() async throws {
+        let app = UIApplication.shared
+        let before = app.isIdleTimerDisabled
+        defer { app.isIdleTimerDisabled = before }
+        app.isIdleTimerDisabled = false
+        let link = UpgradeHotspotStub()
+        link.joinError = .configurationFailed(8)
+        let model = vehicle("1RDA", network: link.network)
+        model.requestWrite(.tftStock)
+        XCTAssertTrue(app.isIdleTimerDisabled)
+        try await waitUntilIdle(model)
+        XCTAssertFalse(app.isIdleTimerDisabled)
+        link.joinError = nil
+        try XCTUnwrap(model.tftHotspotRecovery).onContinue(.userConfirmedSSID)
+        model.tftHotspotSheetDismissed()
+        _ = try await waitForHotspotPrompt(model)
+        XCTAssertTrue(app.isIdleTimerDisabled)
+        model.cancelHotspotPreparation()
+        try await waitUntilIdle(model)
+        XCTAssertFalse(app.isIdleTimerDisabled)
     }
 }

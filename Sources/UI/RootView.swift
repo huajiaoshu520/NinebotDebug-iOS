@@ -93,7 +93,9 @@ struct RootView: View {
             }
             .onChange(of: model.vehicleSession) { _ in collapseControls() }
             .onChange(of: scenePhase) { phase in
-                if phase == .background {
+                if phase == .active {
+                    ScreenAwake.reapplyIfNeeded()
+                } else if phase == .background {
                     model.cancelHotspotPreparation()
                     model.stopPowerPolling()
                     model.saveLogsBeforeSuspension()

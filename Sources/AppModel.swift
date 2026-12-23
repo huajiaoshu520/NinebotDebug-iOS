@@ -3,6 +3,32 @@ import SwiftUI
 import UIKit
 import CoreBluetooth
 
+/// UIApplication 的自动锁屏开关由所有窗口共用。仅最后一个任务结束时恢复原值。
+@MainActor
+struct ScreenAwake {
+    private static var holders: Set<UUID> = []
+    private static var previous = false
+    private let id = UUID()
+
+    init() {
+        if Self.holders.isEmpty {
+            Self.previous = UIApplication.shared.isIdleTimerDisabled
+        }
+        Self.holders.insert(id)
+        Self.reapplyIfNeeded()
+    }
+
+    static func reapplyIfNeeded() {
+        guard !holders.isEmpty else { return }
+        UIApplication.shared.isIdleTimerDisabled = true
+    }
+
+    func release() {
+        guard Self.holders.remove(id) != nil, Self.holders.isEmpty else { return }
+        UIApplication.shared.isIdleTimerDisabled = Self.previous
+    }
+}
+
 struct ConfirmState: Identifiable {
     let id = UUID()
     let title: String
@@ -533,11 +559,11 @@ final class AppModel: ObservableObject {
         busy = true
         status = "正在准备临时配对…"
         Task {
-            UIApplication.shared.isIdleTimerDisabled = true
+            let screen = ScreenAwake()
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             defer {
                 busy = false
-                UIApplication.shared.isIdleTimerDisabled = false
+                screen.release()
             }
             do {
                 let key = try await client.pair()
@@ -1001,6 +1027,8 @@ final class AppModel: ObservableObject {
             return
         }
         guard validateWrite(kind), let writeSession = vehicleSession else { return }
+        // 同一个任务涵盖连接、确认、写入、断点重连、校验和重启请求。
+        let screen = ScreenAwake()
         busy = true
         preparingTFT = tftTransport == .wifi
         writingFirmware = !preparingTFT
@@ -1008,8 +1036,6 @@ final class AppModel: ObservableObject {
         progressDetail = ""
         stage = preparingTFT ? "正在连接仪表 Wi-Fi…" : "正在读取车辆电量…"
         firmwareTask = Task { [self] in
-            let idleTimerWasDisabled = UIApplication.shared.isIdleTimerDisabled
-            UIApplication.shared.isIdleTimerDisabled = true
             defer {
                 closeStopPrompt()
                 firmwareTask = nil
@@ -1018,7 +1044,7 @@ final class AppModel: ObservableObject {
                 preparingTFT = false
                 writingFirmware = false
                 busy = false
-                UIApplication.shared.isIdleTimerDisabled = idleTimerWasDisabled
+                screen.release()
             }
             var wifiPreparing = tftTransport == .wifi
             var recoveryHotspot: TftWiFiInfo?
@@ -1035,6 +1061,7 @@ final class AppModel: ObservableObject {
 
             @MainActor func transmit(hotspot: TftWiFiInfo?) async throws {
                 try checkTarget()
+                ScreenAwake.reapplyIfNeeded()
                 preparingTFT = false
                 writingFirmware = true
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -1139,6 +1166,7 @@ final class AppModel: ObservableObject {
                     // 自动加入的配置在闭包退出时移除。确认和传输必须共用这一次连接。
                     try await upgradeNetwork.withHotspot(hotspot, mode, log) {
                         try checkTarget()
+                        ScreenAwake.reapplyIfNeeded()
                         self.stage = "等待确认升级"
                         self.appendLog("[TFT Wi-Fi] 已核对热点，等待确认升级，尚未发送固件")
                         try await self.confirmAfterJoining("确认升级", message: wifiNotice, destructive: true,
