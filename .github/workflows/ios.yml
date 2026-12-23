@@ -17,7 +17,7 @@ permissions:
 jobs:
   build-ipa:
     name: 测试并打包 NinebotDebug IPA
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
