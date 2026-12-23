@@ -38,7 +38,7 @@ workflows:
 
           APP="build/Build/Products/Release-iphoneos/NinebotDebug.app"
           test -d "$APP"
-          xcrun lipo -verify_arch arm64 "$APP/NinebotDebug"
+          xcrun lipo "$APP/NinebotDebug" -verify_arch arm64
 
           VERSION=$(plutil -extract CFBundleShortVersionString raw "$APP/Info.plist")
           BUILD=$(plutil -extract CFBundleVersion raw "$APP/Info.plist")
