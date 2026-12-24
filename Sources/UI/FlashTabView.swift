@@ -320,26 +320,88 @@ struct FlashTabView: View {
     }
 
     private var progressSection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 8) {
+        let t = model.otaTelemetry
+        return Section {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline) {
                     Text("\(Int(model.progress * 100))%")
                         .font(.title2.bold())
                         .monospacedDigit()
+                    if !t.transportLabel.isEmpty {
+                        StatusPill(
+                            text: t.transportLabel,
+                            color: model.writingFirmware ? .accentColor : (model.progress >= 1 ? .green : .secondary)
+                        )
+                    }
                     Spacer()
-                    Text(model.progressDetail)
+                    Text(t.hasData ? "\(t.packetIndex)/\(t.packetCount) 包" : model.progressDetail)
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-                ProgressView(value: model.progress)
+
+                ProgressView(value: min(1, max(0, model.progress)))
+
+                if t.hasData {
+                    HStack(spacing: 8) {
+                        telemetryMetricBox(
+                            title: "已写入 / 总大小",
+                            value: t.formattedSentAndTotal,
+                            sub: "\(t.sentBytes) / \(t.totalBytes) B"
+                        )
+                        telemetryMetricBox(
+                            title: "实时速率",
+                            value: t.formattedSpeed,
+                            sub: "\(t.packetSize) B/包"
+                        )
+                    }
+                    HStack(spacing: 8) {
+                        telemetryMetricBox(
+                            title: "已耗时 / 剩余",
+                            value: "\(t.formattedElapsed) / \(t.etaText)",
+                            sub: t.firmwareTitle.isEmpty ? "固件传输" : t.firmwareTitle
+                        )
+                        telemetryMetricBox(
+                            title: "数据包进度",
+                            value: "\(t.packetIndex) / \(t.packetCount)",
+                            sub: model.writingFirmware ? "前台防息屏中" : "已结束"
+                        )
+                    }
+                }
+
                 Text(model.stage)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.vertical, 4)
         } header: {
-            Text("传输进度")
+            Text(model.writingFirmware ? "实时传输参数" : "传输进度")
         }
+    }
+
+    private func telemetryMetricBox(title: String, value: String, sub: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.caption.bold().monospacedDigit())
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text(sub)
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.secondary.opacity(0.08))
+        )
     }
 
     // MARK: - 车型与固件校验
@@ -561,10 +623,23 @@ struct FlashTabView: View {
 
         if model.authenticated {
             if model.tftWriteTransport == .wifi {
+                tftWiFiStatusRow
+
                 Button {
                     model.checkTftWiFiConnection()
                 } label: {
-                    writeLabel("检查 TFT Wi-Fi 通道", "读取车机热点并测试 TCP 连通性", symbol: "wifi")
+                    HStack(spacing: 10) {
+                        writeLabel(
+                            model.extraBusy ? "正在测速与连通检测…" : "延迟连通测试 (Wi-Fi RTT)",
+                            "连接热点并连续 3 次采样 TCP 16868 延迟",
+                            symbol: "speedometer",
+                            tint: .blue
+                        )
+                        Spacer(minLength: 6)
+                        if model.extraBusy {
+                            ProgressView().scaleEffect(0.8)
+                        }
+                    }
                 }
                 .disabled(!canUseVehicleControls)
 
@@ -614,6 +689,86 @@ struct FlashTabView: View {
     }
 
     // MARK: - 辅助方法
+
+    @ViewBuilder
+    private var tftWiFiStatusRow: some View {
+        switch model.tftWiFiLinkState {
+        case .idle:
+            EmptyView()
+        case .checking(let message):
+            HStack(spacing: 10) {
+                ProgressView().scaleEffect(0.85)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("正在检测 TFT Wi-Fi 通道")
+                        .font(.subheadline.weight(.semibold))
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.vertical, 4)
+        case .connected(let ssid, let host, let report):
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                        .font(.title3)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("仪表 Wi-Fi 已连通")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.green)
+                        Text("\(ssid) · \(host):\(TftWiFiOta.tcpPort)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    if let avg = report?.avgMs {
+                        StatusPill(text: "\(avg) ms · \(report?.qualityLabel ?? "")", color: .green)
+                    } else {
+                        StatusPill(text: "已就绪", color: .green)
+                    }
+                }
+
+                if let report, let avg = report.avgMs, let minMs = report.minMs, let maxMs = report.maxMs {
+                    HStack(spacing: 8) {
+                        telemetryMetricBox(
+                            title: "平均延迟",
+                            value: "\(avg) ms",
+                            sub: "质量：\(report.qualityLabel)"
+                        )
+                        telemetryMetricBox(
+                            title: "最小 / 最大",
+                            value: "\(minMs) / \(maxMs) ms",
+                            sub: "成功 \(report.samples.count)/\(report.attempts)"
+                        )
+                    }
+                    let seq = report.samples.enumerated().map { "#\($0.offset + 1): \($0.element)ms" }.joined(separator: "  ")
+                    Text("逐次采样：\(seq)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 4)
+        case .failed(let message):
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("TFT Wi-Fi 未连通")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.red)
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.vertical, 4)
+        }
+    }
 
     private func firmwareGroupHeader(
         _ title: String,

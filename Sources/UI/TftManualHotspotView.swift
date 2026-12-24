@@ -30,7 +30,7 @@ struct TftManualHotspotView: View {
                 }
                 Section {
                     LabeledRow("热点名称") {
-                        Text(verbatim: hotspot.ssid).textSelection(.enabled)
+                        Text(verbatim: hotspot.ssid)
                     }
                     if !hotspot.passphrase.isEmpty {
                         Button(copiedPassword ? "再次复制热点密码" : "复制热点密码", action: copyPassword)

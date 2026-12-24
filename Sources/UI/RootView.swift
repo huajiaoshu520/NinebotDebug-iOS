@@ -86,7 +86,6 @@ struct RootView: View {
             }
             .tag(MainTab.settings)
         }
-        .disabled(model.writingFirmware || model.preparingTFT)
         .safeAreaInset(edge: .top, spacing: 0) {
             activeTransferBanner
         }
@@ -181,39 +180,67 @@ struct RootView: View {
     @ViewBuilder
     private var activeTransferBanner: some View {
         if model.preparingTFT {
-            HStack(spacing: 10) {
-                ProgressView().scaleEffect(0.8)
-                Text(model.stage)
-                    .lineLimit(1)
-                Spacer()
-                Button("取消") { model.cancelHotspotPreparation() }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    ProgressView().scaleEffect(0.8)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(model.stage.isEmpty ? "正在连接仪表 Wi-Fi…" : model.stage)
+                            .font(.footnote.weight(.semibold))
+                            .lineLimit(1)
+                        Text("页面可自由滑动查看日志，不会卡死")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("取消") { model.cancelHotspotPreparation() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
             }
-            .font(.footnote.weight(.semibold))
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .background(.ultraThinMaterial)
             .overlay(Divider(), alignment: .bottom)
         } else if model.writingFirmware {
-            HStack(spacing: 10) {
-                ProgressView().scaleEffect(0.8)
-                Text("固件写入中，请保持前台")
-                    .lineLimit(1)
-                Spacer()
-                Text("\(Int(model.progress * 100))%")
-                    .monospacedDigit()
-                    .foregroundStyle(Color.accentColor)
-                if model.canStopTFT {
-                    Button("停止", role: .destructive) { model.confirmStopTFT() }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .fixedSize()
+            let t = model.otaTelemetry
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    ProgressView().scaleEffect(0.8)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(t.isVerifyingOnDash
+                             ? "传输已完成 · 车机校验 MD5/CRC 中，请勿断电"
+                             : "固件写入中 · \(t.transportLabel.isEmpty ? "请保持前台" : t.transportLabel)")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(t.isVerifyingOnDash ? .orange : .primary)
+                            .lineLimit(1)
+                        if t.hasData {
+                            Text("\(t.formattedSentAndTotal) · \(t.packetIndex)/\(t.packetCount)包 · \(t.formattedSpeed) · 剩\(t.etaText)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        } else {
+                            Text(model.stage)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    Text("\(Int(model.progress * 100))%")
+                        .font(.subheadline.bold().monospacedDigit())
+                        .foregroundStyle(t.isVerifyingOnDash ? Color.orange : Color.accentColor)
+                    if model.canStopTFT {
+                        Button("停止", role: .destructive) { model.confirmStopTFT() }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .fixedSize()
+                    }
                 }
+                ProgressView(value: min(1, max(0, model.progress)))
+                    .tint(t.isVerifyingOnDash ? .orange : .accentColor)
             }
-            .font(.footnote.weight(.semibold))
             .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.vertical, 9)
             .background(.ultraThinMaterial)
             .overlay(Divider(), alignment: .bottom)
         }
