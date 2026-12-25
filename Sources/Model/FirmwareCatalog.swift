@@ -135,6 +135,13 @@ struct FirmwareAsset {
         }
     }
 
+    var isTFT: Bool {
+        switch storage {
+        case .plainDIS: return false
+        case .encryptedTFT, .verificationOnly: return true
+        }
+    }
+
     var shortName: String { fileName.replacingOccurrences(of: "_blueEncrypt.bin", with: "") }
 
     func labeled(_ label: String) -> FirmwareAsset {

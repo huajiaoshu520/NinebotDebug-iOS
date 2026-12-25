@@ -73,6 +73,86 @@ enum TftWriteTransport: String, Codable, CaseIterable {
     }
 }
 
+struct OtaTelemetry: Equatable {
+    var firmwareTitle: String = ""
+    var transportLabel: String = ""
+    var packetSize: Int = TftWiFiOta.packetSize
+    var totalBytes: Int = 0
+    var sentBytes: Int = 0
+    var packetIndex: Int = 0
+    var packetCount: Int = 0
+    var bytesPerSecond: Double = 0
+    var elapsedSeconds: TimeInterval = 0
+    var etaText: String = "计算中"
+    var percent: Int = 0
+
+    var hasData: Bool { totalBytes > 0 || packetCount > 0 }
+    var isVerifyingOnDash: Bool { packetCount > 0 && packetIndex >= packetCount && percent < 100 }
+
+    var formattedSentAndTotal: String {
+        guard totalBytes > 0 else { return "-" }
+        return "\(Self.formatBytes(sentBytes)) / \(Self.formatBytes(totalBytes))"
+    }
+
+    var formattedSpeed: String {
+        guard bytesPerSecond > 0 else { return "-" }
+        if bytesPerSecond >= 1_048_576 {
+            return String(format: "%.2f MB/s", bytesPerSecond / 1_048_576)
+        }
+        return String(format: "%.1f KB/s", bytesPerSecond / 1024)
+    }
+
+    var formattedElapsed: String {
+        let total = max(0, Int(elapsedSeconds.rounded(.down)))
+        return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+
+    static func formatBytes(_ bytes: Int) -> String {
+        if bytes >= 1_048_576 {
+            return String(format: "%.2f MB", Double(bytes) / 1_048_576)
+        }
+        if bytes >= 1024 {
+            return String(format: "%.1f KB", Double(bytes) / 1024)
+        }
+        return "\(bytes) B"
+    }
+}
+
+struct TftWiFiLatencyReport: Equatable {
+    let ssid: String
+    let host: String
+    let port: Int
+    let samples: [Int]
+    let attempts: Int
+    let testedAt: Date
+
+    var minMs: Int? { samples.min() }
+    var maxMs: Int? { samples.max() }
+    var avgMs: Int? {
+        guard !samples.isEmpty else { return nil }
+        return samples.reduce(0, +) / samples.count
+    }
+    var qualityLabel: String {
+        guard let avg = avgMs else { return "不可达" }
+        if avg < 30 { return "极佳" }
+        if avg < 80 { return "良好" }
+        if avg < 180 { return "一般" }
+        return "偏高"
+    }
+}
+
+enum TftWiFiLinkState: Equatable {
+    case idle
+    case checking(String)
+    case connected(ssid: String, host: String, report: TftWiFiLatencyReport?)
+    case failed(String)
+
+    var isConnected: Bool {
+        if case .connected = self { return true }
+        return false
+    }
+}
+
 struct AlertState: Identifiable {
     struct Action {
         let label: String
@@ -169,6 +249,7 @@ final class AppModel: ObservableObject {
             stopPowerPolling()
             displayCapEnabled = nil
             tftHotspotRecovery = nil
+        tftWiFiLinkState = .idle
         }
     }
 
@@ -179,6 +260,7 @@ final class AppModel: ObservableObject {
     }
     @Published var tftWriteTransport: TftWriteTransport = .wifi
     @Published var tftHotspotRecovery: TftHotspotRecovery?
+    @Published var tftWiFiLinkState: TftWiFiLinkState = .idle
     private var afterTftDismissal: (() -> Void)?
     @Published var checks: [String: String] = [:]
 
@@ -200,6 +282,7 @@ final class AppModel: ObservableObject {
     @Published var stage = ""
     @Published var progress: Double = 0
     @Published var progressDetail = ""
+    @Published var otaTelemetry = OtaTelemetry()
     @Published private(set) var logLines: [String] = []
     @Published private(set) var previousLogLines: [String] = []
     private let logStore: SessionLogStore?
@@ -214,6 +297,7 @@ final class AppModel: ObservableObject {
     private var otaLastAt: Date?
     private var otaLastPacket = 0
     private var otaMsPerPacket: Double = 0
+    private var otaLastUiUpdate: TimeInterval = 0
     @Published var selfTestOK: Bool?
 
     let client: VehicleBLEClient
@@ -382,6 +466,7 @@ final class AppModel: ObservableObject {
         connectedDeviceID = nil
         connectionGeneration = UUID()
         tftHotspotRecovery = nil
+        tftWiFiLinkState = .idle
         connected = false
         authenticated = false
         interruptedWrite = nil
@@ -665,14 +750,16 @@ final class AppModel: ObservableObject {
     private func checkTftWiFiConnection(generation: UUID, manualHotspot: ManualTftHotspot?) {
         guard connected, authenticated, connectionGeneration == generation, !busy, !extraBusy, !throttleBusy else { return }
         extraBusy = true
-        status = "正在检查 TFT Wi-Fi 连接…"
-        appendLog("[TFT Wi-Fi] 开始检查 TCP 连接")
+        status = "正在执行 TFT Wi-Fi 延迟连通测试…"
+        tftWiFiLinkState = .checking("正在读取车机热点并准备 3 次延迟采样…")
+        appendLog("[TFT Wi-Fi] 开始延迟连通测试")
         Task { [self] in
             defer { extraBusy = false }
             var recoveryHotspot = manualHotspot?.info
             let log: (String) -> Void = { [weak self] text in
                 Task { @MainActor in
                     guard let self, self.connectionGeneration == generation else { return }
+                    self.tftWiFiLinkState = .checking(text)
                     self.appendLog("[TFT Wi-Fi] \(text)")
                 }
             }
@@ -686,20 +773,43 @@ final class AppModel: ObservableObject {
                     recoveryHotspot = hotspot
                 }
                 guard connected, authenticated, connectionGeneration == generation else { return }
+                var samples: [Int] = []
+                let sampleAttempts = 3
                 try await TftWiFiNetwork.withHotspot(hotspot, mode: mode, onStage: log) {
                     guard self.connected, self.authenticated, self.connectionGeneration == generation else {
                         throw BLEError.message("蓝牙连接已改变，请重新认证后再检查")
                     }
-                    try await TftWiFiOTAClient().testConnection(host: hotspot.host, onStage: log)
+                    samples = try await TftWiFiOTAClient().measureLatency(
+                        host: hotspot.host,
+                        samples: sampleAttempts,
+                        onStage: log
+                    )
                     try await TftWiFiNetwork.verifyCurrentHotspot(hotspot, allowing: mode.verification)
                 }
                 guard connected, authenticated, connectionGeneration == generation else { return }
-                status = "TFT Wi-Fi TCP 已连通。未发送固件。"
-                appendLog("[TFT Wi-Fi] \(status)")
-                alert = AlertState(title: "TFT TCP 端口可达", message: status)
+                let report = TftWiFiLatencyReport(
+                    ssid: hotspot.ssid,
+                    host: hotspot.host,
+                    port: Int(TftWiFiOta.tcpPort),
+                    samples: samples,
+                    attempts: sampleAttempts,
+                    testedAt: Date()
+                )
+                tftWiFiLinkState = .connected(ssid: hotspot.ssid, host: hotspot.host, report: report)
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                let summary: String
+                if let avg = report.avgMs, let minMs = report.minMs, let maxMs = report.maxMs {
+                    summary = "TFT Wi-Fi 已连通 · 平均延迟 \(avg) ms（最小 \(minMs) / 最大 \(maxMs) ms · \(report.qualityLabel)），成功 \(report.samples.count)/\(report.attempts)。未发送固件。"
+                } else {
+                    summary = "TFT Wi-Fi TCP 已连通。未发送固件。"
+                }
+                status = summary
+                appendLog("[TFT Wi-Fi] \(summary)")
             } catch {
                 guard !(error is CancellationError), connected, authenticated, connectionGeneration == generation else { return }
                 status = error.localizedDescription
+                tftWiFiLinkState = .failed(status)
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
                 appendLog("[TFT Wi-Fi] 检查失败：\(status)")
                 if let hotspot = recoveryHotspot {
                     tftHotspotRecovery = TftHotspotRecovery(hotspot: hotspot, error: error, onContinue: { [weak self] verification in
@@ -1034,7 +1144,14 @@ final class AppModel: ObservableObject {
         writingFirmware = !preparingTFT
         progress = 0
         progressDetail = ""
+        otaTelemetry = OtaTelemetry(
+            firmwareTitle: kind.logTitle,
+            transportLabel: tftTransport == .wifi ? "Wi-Fi TCP \(TftWiFiOta.tcpPort)" : "蓝牙 BLE"
+        )
         stage = preparingTFT ? "正在连接仪表 Wi-Fi…" : "正在读取车辆电量…"
+        if preparingTFT {
+            tftWiFiLinkState = .checking("正在连接仪表 Wi-Fi 热点…")
+        }
         firmwareTask = Task { [self] in
             defer {
                 closeStopPrompt()
@@ -1069,6 +1186,7 @@ final class AppModel: ObservableObject {
                 otaLastAt = nil
                 otaLastPacket = 0
                 otaMsPerPacket = 0
+                otaLastUiUpdate = 0
                 stage = "正在读取车辆电量…"
                 let connection = try await checkFirmwareWriteBattery(kind, selection: selection)
                 // 仅恢复刷写前确认开启的设置。状态未知时不代替用户开启。
@@ -1087,6 +1205,21 @@ final class AppModel: ObservableObject {
                 let firmware = try kind.loadData(profile: selection.profile,
                                                  customDIS: customDIS,
                                                  customTFT: customTFT)
+                let packetSize = TftWiFiOta.packetSize
+                let totalPackets = (firmware.count + packetSize - 1) / packetSize
+                otaTelemetry = OtaTelemetry(
+                    firmwareTitle: kind.logTitle,
+                    transportLabel: tftTransport == .wifi ? "Wi-Fi TCP \(TftWiFiOta.tcpPort)" : "蓝牙 BLE",
+                    packetSize: packetSize,
+                    totalBytes: firmware.count,
+                    sentBytes: 0,
+                    packetIndex: 0,
+                    packetCount: totalPackets,
+                    bytesPerSecond: 0,
+                    elapsedSeconds: 0,
+                    etaText: "计算中",
+                    percent: 0
+                )
                 let importedHash: String?
                 switch kind {
                 case .customDIS: importedHash = customDIS?.sha256
@@ -1116,6 +1249,12 @@ final class AppModel: ObservableObject {
                         if self.transferRecord?.update(percent: percent) == true, let record = self.transferRecord {
                             self.resumeStore?.save(record, for: writeSession.serial)
                         }
+                        let nowTick = ProcessInfo.processInfo.systemUptime
+                        let isEdge = index <= 1 || index >= total || percent >= 100
+                        if !isEdge && (nowTick - self.otaLastUiUpdate) < 0.08 {
+                            return
+                        }
+                        self.otaLastUiUpdate = nowTick
                         let nextProgress = Double(percent) / 100
                         if self.progress != nextProgress { self.progress = nextProgress }
                         self.updateOTAETA(packetIndex: index, packetCount: total, percent: percent)
@@ -1167,7 +1306,9 @@ final class AppModel: ObservableObject {
                     try await upgradeNetwork.withHotspot(hotspot, mode, log) {
                         try checkTarget()
                         ScreenAwake.reapplyIfNeeded()
-                        self.stage = "等待确认升级"
+                        self.tftWiFiLinkState = .connected(ssid: hotspot.ssid, host: hotspot.host, report: nil)
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        self.stage = "已连上仪表热点 \(hotspot.ssid) · 等待确认升级"
                         self.appendLog("[TFT Wi-Fi] 已核对热点，等待确认升级，尚未发送固件")
                         try await self.confirmAfterJoining("确认升级", message: wifiNotice, destructive: true,
                                                            hotspot: hotspot, mode: mode)
@@ -1262,6 +1403,7 @@ final class AppModel: ObservableObject {
             self.requestWrite(kind, transport: transport, manualHotspot: manualHotspot)
         }
         tftHotspotRecovery = nil
+        tftWiFiLinkState = .idle
     }
 
     func tftHotspotSheetDismissed() {
@@ -1306,7 +1448,17 @@ final class AppModel: ObservableObject {
         otaLastPacket = packetIndex
 
         if packetCount <= 0 || packetIndex >= packetCount {
-            progressDetail = "\(packetIndex)/\(packetCount) 包 · 100% · 预计剩余 00:00"
+            let elapsed = max(0.1, now.timeIntervalSince(otaStartedAt))
+            otaTelemetry.packetIndex = packetCount
+            otaTelemetry.packetCount = packetCount
+            otaTelemetry.sentBytes = otaTelemetry.totalBytes
+            otaTelemetry.elapsedSeconds = elapsed
+            otaTelemetry.bytesPerSecond = Double(otaTelemetry.totalBytes) / elapsed
+            otaTelemetry.etaText = percent >= 100 ? "00:00" : "车机校验中"
+            otaTelemetry.percent = percent
+            progressDetail = percent >= 100
+                ? "\(packetIndex)/\(packetCount) 包 · 100% · 预计剩余 00:00"
+                : "\(packetIndex)/\(packetCount) 包 · \(percent)% · 车机校验中"
             return
         }
         var msPerPacket = otaMsPerPacket
@@ -1321,6 +1473,22 @@ final class AppModel: ObservableObject {
             let remaining = max(0, msPerPacket * Double(packetCount - packetIndex))
             eta = Self.formatDuration(milliseconds: remaining)
         }
+        let elapsed = max(0.1, now.timeIntervalSince(otaStartedAt))
+        let sentBytes = min(otaTelemetry.totalBytes > 0 ? otaTelemetry.totalBytes : packetIndex * otaTelemetry.packetSize,
+                            packetIndex * otaTelemetry.packetSize)
+        let speed: Double
+        if msPerPacket > 0 {
+            speed = Double(otaTelemetry.packetSize) / (msPerPacket / 1000.0)
+        } else {
+            speed = Double(sentBytes) / elapsed
+        }
+        otaTelemetry.packetIndex = packetIndex
+        otaTelemetry.packetCount = packetCount
+        otaTelemetry.sentBytes = sentBytes
+        otaTelemetry.elapsedSeconds = elapsed
+        otaTelemetry.bytesPerSecond = speed
+        otaTelemetry.etaText = eta
+        otaTelemetry.percent = percent
         progressDetail = "\(packetIndex)/\(packetCount) 包 · \(percent)% · 预计剩余 \(eta)"
     }
 

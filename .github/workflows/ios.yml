@@ -1,88 +1,105 @@
-name: Build unsigned IPA
+name: NinebotDebug iOS 云端打包
+
+run-name: "NinebotDebug IPA · ${{ github.ref_name }} · ${{ inputs.note != '' && inputs.note || github.sha }}"
 
 on:
   workflow_dispatch:
+    inputs:
+      note:
+        description: 本次打包备注（可选，例如：极简UI + 钛金属图标）
+        type: string
+        required: false
+        default: ""
+      run_tests:
+        description: 打包前运行 iOS 模拟器单元测试（默认开启）
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
 
 jobs:
-  # 测试不产出 IPA，用较快的 arm64 runner：macos-15-intel 上光 brew install 就要十几分钟，
-  # 加上模拟器编译和测试会超过时限。
-  unit-test:
-    name: Unit tests (iOS Simulator)
-    runs-on: macos-26
-    timeout-minutes: 30
+  build-ipa:
+    name: 测试并打包 NinebotDebug IPA
+    runs-on: macos-15
+    timeout-minutes: 55
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
     steps:
       - uses: actions/checkout@v4
 
-      # 参考帧序列必须能由 scripts/wifi_ota_reference.py 逐字节重新生成
-      - name: Check the golden frames against the reference implementation
+      - name: Check Wi-Fi OTA golden frames
         run: python3 scripts/wifi_ota_reference.py --check
 
       - name: Show Xcode version
         run: xcodebuild -version
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Install XcodeGen & generate project
+        run: |
+          brew install xcodegen
+          xcodegen generate
 
-      - name: Generate Xcode project
-        run: xcodegen generate
-
-      - name: Unit tests
+      - name: Run unit tests (iOS Simulator)
+        if: ${{ inputs.run_tests }}
         run: bash scripts/ci-unit-test.sh
 
-      - name: Collect
-        if: always()
+      - name: Build unsigned Release IPA (arm64)
+        id: pkg
         run: |
-          mkdir -p unit-test-out
-          [ -f unit-test.log ] && cp unit-test.log unit-test-out/ || true
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: unit-test-log
-          path: unit-test-out
-          if-no-files-found: ignore
-
-  build:
-    needs: unit-test
-    runs-on: macos-15-intel
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Show Xcode version
-        run: xcodebuild -version
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Generate Xcode project
-        run: xcodegen generate
-
-      - name: Build (no code signing)
-        run: |
+          set -euo pipefail
           xcodebuild \
             -project NinebotDebug.xcodeproj \
             -scheme NinebotDebug \
             -configuration Release \
             -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             build
 
-      - name: Package Payload
-        run: |
           APP="build/Build/Products/Release-iphoneos/NinebotDebug.app"
           test -d "$APP"
-          rm -rf Payload NinebotDebug-unsigned.ipa
-          mkdir -p Payload
-          cp -R "$APP" Payload/
-          zip -qry NinebotDebug-unsigned.ipa Payload
-          ls -lh NinebotDebug-unsigned.ipa
+          xcrun lipo "$APP/NinebotDebug" -verify_arch arm64
 
-      - uses: actions/upload-artifact@v4
+          VERSION=$(plutil -extract CFBundleShortVersionString raw "$APP/Info.plist")
+          BUILD=$(plutil -extract CFBundleVersion raw "$APP/Info.plist")
+          BRANCH="${GITHUB_REF_NAME//\//-}"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          BUILD_DATE="$(TZ=Asia/Shanghai date +%Y%m%d)"
+          BUILD_TAG="gh${GITHUB_RUN_NUMBER}"
+          IPA_NAME="NinebotDebug-${VERSION}-b${BUILD}-${BRANCH}-${BUILD_DATE}-${BUILD_TAG}-${SHORT_SHA}-unsigned.ipa"
+
+          rm -rf Payload out
+          mkdir -p Payload out
+          ditto "$APP" "Payload/NinebotDebug.app"
+          zip -qry "out/${IPA_NAME}" Payload
+          unzip -tq "out/${IPA_NAME}"
+          (cd out && shasum -a 256 "${IPA_NAME}" > "${IPA_NAME}.sha256")
+          SHA256=$(awk '{print $1}' "out/${IPA_NAME}.sha256")
+          SIZE_MB=$(du -h "out/${IPA_NAME}" | awk '{print $1}')
+
+          echo "artifact_name=NinebotDebug-${VERSION}-b${BUILD}-${BRANCH}-${BUILD_DATE}-${BUILD_TAG}-${SHORT_SHA}-unsigned" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### NinebotDebug iOS 打包完成"
+            echo ""
+            echo "| 项目 | 值 |"
+            echo "|---|---|"
+            echo "| 分支 | \`${GITHUB_REF_NAME}\` |"
+            echo "| 提交 | \`${SHORT_SHA}\` |"
+            echo "| 版本 | \`${VERSION} (Build ${BUILD})\` |"
+            echo "| 文件名 | \`${IPA_NAME}\` (${SIZE_MB}) |"
+            echo "| SHA-256 | \`${SHA256}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
         with:
-          name: NinebotDebug-unsigned-ipa
-          path: NinebotDebug-unsigned.ipa
+          name: ${{ steps.pkg.outputs.artifact_name }}
+          path: out/
+          if-no-files-found: error
           retention-days: 30

@@ -1,0 +1,61 @@
+workflows:
+  ninebotdebug-unsigned-ipa:
+    name: NinebotDebug iOS (Unsigned IPA)
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+      vars:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    scripts:
+      - name: Check Wi-Fi OTA golden frames
+        script: |
+          set -euo pipefail
+          python3 scripts/wifi_ota_reference.py --check
+
+      - name: Install XcodeGen & generate Xcode project
+        script: |
+          set -euo pipefail
+          xcodebuild -version
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build unsigned Release IPA (arm64)
+        script: |
+          set -euo pipefail
+          xcodebuild \
+            -project NinebotDebug.xcodeproj \
+            -scheme NinebotDebug \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+          APP="build/Build/Products/Release-iphoneos/NinebotDebug.app"
+          test -d "$APP"
+          xcrun lipo "$APP/NinebotDebug" -verify_arch arm64
+
+          VERSION=$(plutil -extract CFBundleShortVersionString raw "$APP/Info.plist")
+          BUILD=$(plutil -extract CFBundleVersion raw "$APP/Info.plist")
+          BRANCH="${CM_BRANCH:-ui-redesign}"
+          BRANCH="${BRANCH//\//-}"
+          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+          BUILD_DATE="$(TZ=Asia/Shanghai date +%Y%m%d)"
+          BUILD_TAG="cm${CM_BUILD_NUMBER:-0}"
+          IPA_NAME="NinebotDebug-${VERSION}-b${BUILD}-${BRANCH}-${BUILD_DATE}-${BUILD_TAG}-${SHORT_SHA}-unsigned.ipa"
+
+          rm -rf Payload out
+          mkdir -p Payload out
+          ditto "$APP" "Payload/NinebotDebug.app"
+          zip -X -qry "out/${IPA_NAME}" Payload
+          unzip -tq "out/${IPA_NAME}"
+          (cd out && shasum -a 256 "${IPA_NAME}" > "${IPA_NAME}.sha256")
+          ls -lh out/
+    artifacts:
+      - out/*.ipa
+      - out/*.sha256

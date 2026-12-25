@@ -83,6 +83,37 @@ struct TftWiFiOTAClient {
         try Task.checkCancellation()
     }
 
+    /// 连续多次 TCP 握手测速，返回每次成功连接的往返延迟（毫秒）。
+    func measureLatency(host: String, samples: Int = 3, onStage: (String) -> Void = { _ in }) async throws -> [Int] {
+        let count = max(1, samples)
+        var rtts: [Int] = []
+        var lastError: Error?
+        for idx in 1...count {
+            try Task.checkCancellation()
+            onStage("延迟连通测试（\(idx)/\(count)）\(host):\(TftWiFiOta.tcpPort)…")
+            let started = ProcessInfo.processInfo.systemUptime
+            do {
+                let connection: TftTcpConnection
+                if idx == 1 {
+                    connection = try await openInstrumentConnection(host: host, onStage: onStage)
+                } else {
+                    connection = try await Self.open(makeConnection(host))
+                }
+                let elapsedMs = max(1, Int(((ProcessInfo.processInfo.systemUptime - started) * 1000).rounded()))
+                connection.close()
+                rtts.append(elapsedMs)
+            } catch {
+                lastError = error
+                if idx == 1 { throw error }
+            }
+            if idx < count {
+                try await Task.sleep(nanoseconds: 120_000_000)
+            }
+        }
+        if rtts.isEmpty, let lastError { throw lastError }
+        return rtts
+    }
+
     private func openInstrumentConnection(host: String, onStage: (String) -> Void) async throws -> TftTcpConnection {
         guard let address = IPv4Address(host) else { throw BLEError.message("仪表 Wi-Fi 地址无效") }
         // 与仪表的 BLE 地址解析保持一致，只允许私有和链路本地 IPv4 地址。
