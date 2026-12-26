@@ -212,6 +212,7 @@ private struct MarketDetail: View {
                     Button { choose(file) } label: {
                         Label("选用此主题", systemImage: "checkmark.circle")
                     }.accessibilityIdentifier("selectMarketTheme")
+                    ThemeSceneSummary(scenes: file.scenes)
                     if file.requiresMarket2 {
                         Label("需要 MKT2 商店八槽版。可在上传页刷新槽位，查看仪表接收端版本。", systemImage: "info.circle")
                             .font(.footnote).foregroundStyle(.secondary)
@@ -270,6 +271,25 @@ private struct MarketDetail: View {
         }
         .sheet(isPresented: $preview) {
             if let file { NTMPreviewView(data: file.data, name: theme.name) }
+        }
+    }
+}
+
+struct ThemeSceneSummary: View {
+    let scenes: NTMFile.Scenes
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Label(scenes.description, systemImage: "film")
+                .font(.subheadline.weight(.medium))
+            if scenes.boot || scenes.charge {
+                Text("本项目的开机和充电主题需要仪表端 MKT2 动效版。旧版也显示 MKT2，仅更新 App 无法开启动效。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if !scenes.boot || !scenes.charge {
+                Text("主题未包含的画面沿用仪表默认显示。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         }
     }
 }

@@ -934,11 +934,11 @@ extension TftWiFiOtaTransferTests {
     }
 
     #if THEME_STORE && !NTM_LOCAL
-    func testMarket8TFTsSendAllOriginalBytesIncludingPartialFinalPackets() async throws {
+    func testMarket8TFTsSendAllOriginalBytesWithPartialAndFullFinalPackets() async throws {
         try await checkMMAX2BIN(.mmax2TftMarket8_257, asset: FirmwareCatalog.mmax2TftMarket8_257,
-                                writes: 31_541, tail: 112)
+                                writes: 31_557, tail: 24)
         try await checkMMAX2BIN(.mmax2TftMarket8_262, asset: FirmwareCatalog.mmax2TftMarket8_262,
-                                writes: 31_248, tail: 72)
+                                writes: 31_256, tail: 128)
     }
     #endif
 

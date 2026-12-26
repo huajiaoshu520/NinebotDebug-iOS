@@ -21,6 +21,23 @@ final class MarketCompatibilityTests: XCTestCase {
         return bytes
     }
 
+    func testSceneFlagsRequireAnUnambiguousProgramWithValidBounds() {
+        var bytes = programs()
+        XCTAssertFalse(NTMFile.Scenes(bytes).boot)
+        bytes[24] = 129
+        XCTAssertTrue(NTMFile.Scenes(bytes).boot)
+        XCTAssertFalse(NTMFile.Scenes(bytes).charge)
+        bytes[136] = 8
+        XCTAssertEqual(NTMFile.Scenes(bytes).description, "主仪表 · 开机动画 · 充电画面")
+        bytes[138] = 2
+        XCTAssertFalse(NTMFile.Scenes(bytes).charge)
+        bytes[136] = 0
+        XCTAssertFalse(NTMFile.Scenes(bytes).boot)
+        bytes[116] = 250
+        XCTAssertFalse(NTMFile.Scenes(bytes).boot)
+        XCTAssertFalse(NTMFile.Scenes(Data()).charge)
+    }
+
     func testCompatibleBMWAndProgramLimit() throws {
         XCTAssertNil(try NTMFile.bundledAlternative().manual8Incompatibility)
         XCTAssertNil(NTMFile.manual8Incompatibility(in: programs(mainCount: 4096)))

@@ -1,6 +1,43 @@
 import Foundation
 
 extension NTMFile {
+    /// Describes the original file, never the capabilities of a connected receiver.
+    /// Old cockpit-only receivers and motion receivers share the MKT2 wire format.
+    struct Scenes: Equatable {
+        let boot: Bool
+        let charge: Bool
+
+        init(_ bytes: Data) {
+            let flags = bytes.u32le(24)
+            let count = bytes.u16le(114), directory = Int(bytes.u32le(116))
+            let ops = Int(bytes.u32le(120)), total = Int(bytes.u32le(124))
+            func containsProgram(_ id: Int) -> Bool {
+                guard (1...16).contains(count), directory >= 128, directory <= bytes.count - count * 8,
+                      (1...65535).contains(total), ops >= 128, ops <= bytes.count - total * 16 else { return false }
+                var found = false
+                for index in 0..<count {
+                    let entry = directory + index * 8
+                    guard bytes.u16le(entry) == id else { continue }
+                    let start = bytes.u16le(entry + 2), length = bytes.u16le(entry + 4)
+                    guard !found, (1...16384).contains(length), start + length <= total else { return false }
+                    found = true
+                }
+                return found
+            }
+            boot = flags & 1 != 0 && containsProgram(0)
+            charge = flags & 128 != 0 && containsProgram(8)
+        }
+
+        var description: String {
+            var names = ["主仪表"]
+            if boot { names.append("开机动画") }
+            if charge { names.append("充电画面") }
+            return names.joined(separator: " · ")
+        }
+    }
+
+    var scenes: Scenes { Scenes(data) }
+
     /// Only these exact revisions depend on the new renderer. File names and
     /// community metadata can change independently of the actual program.
     static let market2Digests: Set<String> = [

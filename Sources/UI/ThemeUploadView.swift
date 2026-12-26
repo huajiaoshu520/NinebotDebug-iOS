@@ -88,6 +88,7 @@ struct ThemeUploadView: View {
                     Button { preview = true } label: {
                         Label("预览所选主题", systemImage: "play.rectangle")
                     }.accessibilityIdentifier("previewSelected")
+                    ThemeSceneSummary(scenes: selected.scenes)
                     if selected.requiresMarket2 && catalog?.market2 != true {
                         Text("需要 MKT2 商店八槽版。点「刷新主题槽位」可查看接收端版本。")
                             .font(.footnote).foregroundStyle(.secondary)
