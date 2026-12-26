@@ -1,47 +1,61 @@
 import SwiftUI
+import ImageIO
 
 struct ThemeMarketView: View {
     let choose: (NTMFile) -> Void
     @State private var library = MarketLibrary()
-    @State private var community = (try? MarketCatalog.decode(MarketCatalog.seed("index"))) ?? []
+    @State private var submissions: [MarketTheme] = []
+    @State private var repository = (try? MarketCatalog.decode(MarketCatalog.seed("index"))) ?? []
     @State private var featured = MarketCatalog.featured
     @State private var saved = Set<String>()
     @State private var fetching = false
     @State private var notice = ""
     @State private var search = ""
-    @State private var offline = false
+    private enum Scope { case all, submissions, offline }
+    @State private var scope: Scope = .all
     @Environment(\.dismiss) private var dismiss
 
     private var entries: [MarketTheme] {
-        let ids = Set(featured.map(\.id))
-        return (featured.filter(\.isLocal) + community.filter { !ids.contains($0.id) } + featured.filter(\.isVendor))
+        MarketCatalog.merged(featured: featured, repository: repository, submissions: submissions)
+    }
+
+    private var matches: [MarketTheme] {
+        entries.filter { row in
+            if scope == .submissions && row.source != .submissions { return false }
+            if scope == .offline && !saved.contains(row.sha256) && row.bundled == nil { return false }
+            return search.isEmpty || "\(row.name) \(row.author) \(row.id)".localizedCaseInsensitiveContains(search)
+        }
     }
 
     var body: some View {
         NavigationView {
             List {
                 Section {
-                    Picker("范围", selection: $offline) {
-                        Text("全部主题").tag(false)
-                        Text("可离线使用").tag(true)
+                    Picker("范围", selection: $scope) {
+                        Text("全部主题").tag(Scope.all)
+                        Text("社区投稿").tag(Scope.submissions)
+                        Text("可离线使用").tag(Scope.offline)
                     }.pickerStyle(.segmented)
                     if !notice.isEmpty { Text(notice).font(.caption).foregroundStyle(.secondary) }
                 }
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
-                let matches = entries.filter {
-                    (!offline || saved.contains($0.sha256) || $0.bundled != nil)
-                    && (search.isEmpty || "\($0.name) \($0.author) \($0.id)".localizedCaseInsensitiveContains(search))
+                let rows = matches
+                if rows.isEmpty {
+                    if fetching && scope == .submissions {
+                        ProgressView("正在加载社区投稿…")
+                    } else if search.isEmpty && scope == .submissions {
+                        Text("暂无社区投稿，可下拉刷新。").foregroundStyle(.secondary)
+                    } else {
+                        Text("没有匹配的主题").foregroundStyle(.secondary)
+                    }
                 }
-                if matches.isEmpty {
-                    Text("没有匹配的主题").foregroundStyle(.secondary)
-                }
-                ForEach(matches) { row in
+                ForEach(rows) { row in
                     NavigationLink {
                         MarketDetail(theme: row, library: library, saved: $saved) { file in
                             choose(file)
                             dismiss()
-                        }
+                        }.id(row.sha256)
                     } label: {
                         HStack(spacing: 14) {
                             cover(row)
@@ -49,6 +63,9 @@ struct ThemeMarketView: View {
                                 Text(verbatim: row.name).font(.headline).lineLimit(2)
                                 Text(verbatim: row.author).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                                 HStack(spacing: 6) {
+                                    if row.source == .submissions {
+                                        Text("投稿").fontWeight(.medium).foregroundStyle(.indigo)
+                                    }
                                     Text(row.sizeText)
                                     if row.sha256 == NTMFile.previewOnlyDigest {
                                         Text("仅预览").foregroundStyle(.orange)
@@ -64,10 +81,10 @@ struct ThemeMarketView: View {
                     .accessibilityIdentifier("theme-\(row.id)")
                 }
                 Section {
-                    Link("社区主题与作者说明", destination: URL(string: "https://github.com/Boos4721/MiOSFlasher/tree/main/themes")!)
+                    Link("仓库主题与作者说明", destination: URL(string: "https://github.com/Boos4721/MiOSFlasher/tree/main/themes")!)
                     Link("参考主题来源", destination: URL(string: "https://github.com/ampm801031-ux/ninebot-tft-miui-firmware/releases/tag/v1.7.0")!)
                 } footer: {
-                    Text("下载后可离线预览。确认上传之前，手机不会向仪表发送主题。不同仪表支持的绘图功能有差异。")
+                    Text("社区投稿来自 MiOS 用户，下载校验后可离线预览。选用主题后仍需单独确认上传。")
                 }
             }
             .navigationTitle("主题市场")
@@ -83,7 +100,8 @@ struct ThemeMarketView: View {
         }
         .navigationViewStyle(.stack)
         .task {
-            if let prior = try? await library.entries(refresh: false) { community = prior }
+            if let prior = try? await library.entries(refresh: false) { repository = prior }
+            submissions = (try? await library.entries(refresh: false, source: .submissions)) ?? []
             saved = await library.downloaded(entries)
             await refresh()
         }
@@ -93,11 +111,27 @@ struct ThemeMarketView: View {
         guard !fetching else { return }
         fetching = true
         defer { fetching = false }
-        do {
-            community = try await library.entries(refresh: true)
-            saved = await library.downloaded(entries)
-            notice = ""
-        } catch { if !Task.isCancelled { notice = error.localizedDescription } }
+        notice = ""
+        let store = library
+        await withTaskGroup(of: (MarketSource, [MarketTheme]?).self) { group in
+            for source in MarketSource.allCases {
+                group.addTask { (source, try? await store.entries(refresh: true, source: source)) }
+            }
+            var failures: [String] = []
+            for await (source, items) in group {
+                guard !Task.isCancelled else { return }
+                if let items {
+                    switch source {
+                    case .repository: repository = items
+                    case .submissions: submissions = items
+                    }
+                    saved = await library.downloaded(entries)
+                } else {
+                    failures.append(source == .submissions ? "社区投稿" : "仓库主题")
+                    notice = failures.joined(separator: "、") + "暂未更新，已保留可用内容。"
+                }
+            }
+        }
     }
 
     private func cover(_ theme: MarketTheme) -> some View {
@@ -105,17 +139,43 @@ struct ThemeMarketView: View {
         return ZStack {
             LinearGradient(colors: [color.opacity(0.78), color.opacity(0.24)], startPoint: .topLeading, endPoint: .bottomTrailing)
             Image(systemName: theme.isLocal ? "gauge" : "speedometer").font(.title).foregroundStyle(.white)
-            if let url = Bundle.main.url(forResource: theme.id, withExtension: "png", subdirectory: "Market"),
-               let image = UIImage(contentsOfFile: url.path), theme.bundled != nil {
+            if theme.bundled != nil, let url = Bundle.main.url(forResource: theme.id, withExtension: "png", subdirectory: "Market"),
+               let image = UIImage(contentsOfFile: url.path) {
                 Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
-            } else if !theme.preview.isEmpty && !offline {
-                AsyncImage(url: MarketCatalog.community[0].appendingPathComponent(theme.preview)) { phase in
+            } else if scope != .offline && theme.source == .submissions {
+                SubmissionCover(theme: theme, library: library)
+            } else if scope != .offline, let url = theme.previewURL {
+                AsyncImage(url: url) { phase in
                     if let image = phase.image { image.resizable().aspectRatio(contentMode: .fit) }
                 }
             }
         }
         .frame(width: 112, height: 63).clipShape(RoundedRectangle(cornerRadius: 10))
         .accessibilityHidden(true)
+    }
+}
+
+private struct SubmissionCover: View {
+    let theme: MarketTheme
+    let library: MarketLibrary
+    @State private var thumbnail: CGImage?
+
+    var body: some View {
+        ZStack {
+            if let thumbnail {
+                Image(decorative: thumbnail, scale: 1).resizable().aspectRatio(contentMode: .fit)
+            }
+        }
+        .task(id: theme.sha256) {
+            thumbnail = nil
+            guard let bytes = try? await library.submissionCover(theme), !Task.isCancelled,
+                  let source = CGImageSourceCreateWithData(bytes as CFData, nil) else { return }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 336
+            ]
+            thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        }
     }
 }
 
@@ -168,6 +228,9 @@ private struct MarketDetail: View {
             }
 
             Section("文件信息") {
+                if theme.source == .submissions {
+                    Label("MiOS 社区投稿", systemImage: "person.2")
+                }
                 Text(verbatim: "版本  \(theme.version)")
                 Text(verbatim: "作者标注的适用版本  \(theme.firmware)")
                 VStack(alignment: .leading, spacing: 4) {

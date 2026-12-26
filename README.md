@@ -6,14 +6,14 @@ SwiftUI 界面 + CoreBluetooth，协议层（Encryption2 / TEA / IAP）与 Java 
 > ⚠️ 这是会写车辆固件的工具。刷错板型、写错包或中途断电都可能让仪表无法启动。
 > 请只在自有车辆、可回滚的前提下使用，并遵守当地关于电动自行车限速的法规。
 
-## Build 132 的两种安装包
+## Build 133 的两种安装包
 
 三标签界面基于 [swaggyleo 提交的 PR #15](https://github.com/huajiaoshu520/NinebotDebug-iOS/pull/15) 适配。感谢贡献。
 
 | 安装包 | 应用标识 | 功能 |
 | --- | --- | --- |
 | 常规版 | `com.reawork.tftpatcher` | 新的刷机、调校、设置三个标签，沿用 Build 130 传输流程和内置固件 |
-| 商店版 | `com.reawork.tftpatcher.shop` | 加入主题市场、交互预览、传输实时活动、刷后回读版本和仪表存储管理 |
+| 商店版 | `com.reawork.tftpatcher.shop` | 支持 MiOS 社区投稿市场、交互预览、传输实时活动、刷后回读版本和仪表存储管理 |
 
 商店版可与常规版并存。应用标识不同，首次安装需要在商店版内单独完成车辆认证。两个包均需自行签名。商店版重签时请保留并签署 TransferWidget 扩展。实时活动需要支持该功能的系统和授权，灵动岛还需机型支持，应用内仍有进度显示。传输时请保持前台。
 
@@ -40,9 +40,11 @@ SwiftUI 界面 + CoreBluetooth，协议层（Encryption2 / TEA / IAP）与 Java 
 
 ### 主题的使用范围
 
-从「刷机 → 主题市场与上传」进入。可离线预览内置的 BMW iD6 兼容主题和 Pure Minimal，也可从[社区目录](https://github.com/Boos4721/MiOSFlasher/tree/main/themes)及[参考主题源](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware/releases/tag/v1.7.0)按需下载。下载时校验文件长度、SHA-256、CRC32 和 NTM1 格式。预览使用模拟数据，不能证明仪表能运行这个主题。作者及条款见主题详情、Resources/Market 和 Resources/ThemePreview。
+进入商店版「刷机 → 主题市场与上传 → 主题市场」，选择「社区投稿」即可浏览 [MiOS 社区投稿](https://ntm-theme-market.boos6.workers.dev/market/index.json)。可按主题名、作者或 ID 搜索。选「全部主题」还能看到 [MiOS 仓库主题](https://github.com/Boos4721/MiOSFlasher/tree/main/themes)和[精选参考主题](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware/releases/tag/v1.7.0)。投稿和仓库目录分别缓存，下拉可刷新。某个来源暂时不可用时，保留其最近可用的目录。
 
-上传需要支持八槽协议的仪表。请停车挂 P 挡，在仪表「设置 → 接收主题」按右键，在 App 核对热点后确认上传。原厂固件或仅有小窗开关的固件无法接收主题。App 会根据接收端握手结果阻止已知不支持的主题。主题上传只更新槽位，不会刷入 TFT 固件。删除正在使用的槽位前请先切换主题。仪表不支持存储统计时只显示槽位用量，不估算剩余容量。
+点「下载并校验」会检查文件大小、SHA-256、CRC32 和 NTM1 格式。可在「可离线使用」中预览已下载的主题和内置的 BMW iD6 兼容主题、Pure Minimal。预览使用模拟数据，不能证明仪表能运行这个主题。作者及条款见主题详情、Resources/Market 和 Resources/ThemePreview。App 只读取社区市场，不向市场提交文件。浏览、下载、预览和选用主题都不会写入仪表。
+
+**两份内置的八槽 TFT 固件只允许已认证的 MMAX2 110P（1RDA）写入。** 上传 .ntm 主题不限定车型，要求已认证的车辆配有兼容的八槽接收端。部分主题需要支持 MKT1 的仪表，旧版 Manual8 只能预览这些主题。请停车挂 P 挡，在仪表「设置 → 接收主题」按右键，在 App 核对热点后确认上传。原厂固件或仅有小窗开关的固件无法接收主题。App 会根据接收端握手结果阻止已知不支持的主题。主题上传只更新槽位，不会刷入 TFT 固件。删除正在使用的槽位前请先切换主题。仪表不支持存储统计时只显示槽位用量，不估算剩余容量。
 
 传输完成约 45 秒后，商店版会尝试读取原车对应板卡的版本。版本不明、自选文件、仅有转报值或读取失败时提示手动核实。版本一致也无法证明同版本的修改已生效。
 
