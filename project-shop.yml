@@ -12,7 +12,7 @@ settings:
     SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) THEME_STORE"
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "2.9.1"
-    CURRENT_PROJECT_VERSION: "135"
+    CURRENT_PROJECT_VERSION: "136"
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     SWIFT_STRICT_CONCURRENCY: minimal
 
@@ -39,6 +39,8 @@ targets:
       - path: Resources/ShopNames/zh-Hans.lproj
         buildPhase: resources
       - path: Resources/ShopNames/en.lproj
+        buildPhase: resources
+      - path: Resources/BMW_iD6_R7_Boot.ntm
         buildPhase: resources
       - path: Resources/BMW_iD6_V27_Compat.ntm
         buildPhase: resources

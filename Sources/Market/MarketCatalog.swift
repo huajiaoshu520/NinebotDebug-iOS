@@ -27,7 +27,13 @@ struct MarketTheme: Decodable, Identifiable, Sendable {
         case id, name, author, description, version, size, sha256, crc32, preview, download, firmware, license
     }
 
-    var isLocal: Bool { download == "BMW_iD6_V27_Compat.ntm" }
+    // Keep the existing catalog ID. Several unrelated R7 revisions share the filename.
+    private static let bmwResource = "BMW_iD6_R7_Boot"
+    var isLocal: Bool {
+        source == .repository && id == "bmw_id6_compat" && download == Self.bmwResource + ".ntm" &&
+            size == 734_208 && crc32 == "0x329e6a73" &&
+            sha256 == "4423f51814ed35e168153b7ddaf696943da15788ed7dc702f45ec567e18dffcd"
+    }
     var isVendor: Bool { !isLocal && !download.contains("/") }
     var filename: String { (download as NSString).lastPathComponent }
     var sizeText: String { ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file) }
@@ -46,7 +52,7 @@ struct MarketTheme: Decodable, Identifiable, Sendable {
               crc32.count == 10, crc32.hasPrefix("0x"), UInt32(crc32.dropFirst(2), radix: 16) != nil,
               !name.isEmpty, name.count < 128, author.count < 100, version.count < 80,
               description.count <= 2048, license.count <= 2048, firmware.count <= 256 else { return false }
-        if isLocal { return id == "bmw_id6_compat" && preview.isEmpty }
+        if isLocal { return preview.isEmpty }
         if isVendor { return download == id + ".ntm" && preview.isEmpty }
         return download == "\(id)/\(id).ntm" && (preview == "\(id)/preview.png" || preview == "\(id)/preview.jpg")
     }
@@ -74,12 +80,12 @@ struct MarketTheme: Decodable, Identifiable, Sendable {
 
     var bundledCover: URL? {
         // Only locally pinned content may use an embedded dashboard thumbnail.
-        guard source == .repository, isLocal || isVendor || bundled != nil else { return nil }
+        guard valid, source == .repository, isLocal || isVendor || bundled != nil else { return nil }
         return Bundle.main.url(forResource: id, withExtension: "png", subdirectory: "Market")
     }
 
     var bundled: URL? {
-        if isLocal { return Bundle.main.url(forResource: "BMW_iD6_V27_Compat", withExtension: "ntm") }
+        if isLocal && valid { return Bundle.main.url(forResource: Self.bmwResource, withExtension: "ntm") }
         if source == .repository && !isVendor && id == "pure_minimal" && sha256 == "7c0b752ea60c4418ece1fd033f88887f4925af4495a48aaecfd826fadc10ff54" {
             return Bundle.main.url(forResource: id, withExtension: "ntm", subdirectory: "Market")
         }

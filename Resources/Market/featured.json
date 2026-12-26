@@ -1,17 +1,17 @@
 [
   {
     "id": "bmw_id6_compat",
-    "name": "BMW iD6 · 双指针",
-    "description": "双指针跟随仪表数据。已通过八槽模拟接收和切换测试。",
+    "name": "BMW iD6 R7 · 双指针",
+    "description": "双指针随仪表数据平滑转动，包含开机动画。新版 MKT2 RAW 商店固件（v2.5.17 和 v2.6.2）支持 RAW 底图、开机与关机充电双表和配套设置样式。旧版动效固件保留普通底图和原充电页。",
     "author": "NinebotDebug",
-    "version": "V27",
-    "size": 150308,
-    "sha256": "81cd7e60c829c80540c62545402a9188a1f177f600448c63eecdef5cbb1a4b92",
-    "crc32": "0xa5e8ffc4",
+    "version": "R7 RunMS RAW",
+    "size": 734208,
+    "sha256": "4423f51814ed35e168153b7ddaf696943da15788ed7dc702f45ec567e18dffcd",
+    "crc32": "0x329e6a73",
     "preview": "",
-    "download": "BMW_iD6_V27_Compat.ntm",
-    "firmware": "八槽兼容版",
-    "license": "本地兼容副本"
+    "download": "BMW_iD6_R7_Boot.ntm",
+    "firmware": "MKT2 RAW 商店八槽版（v2.5.17、v2.6.2）",
+    "license": "本地内置主题"
   },
   {
     "id": "bmw_id8",

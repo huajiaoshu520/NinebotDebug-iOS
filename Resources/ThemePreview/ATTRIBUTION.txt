@@ -6,3 +6,12 @@ See the accompanying LICENSE and NOTICE for authorship and rights.
 Local changes limit package expansion and drawing work. The preview host uses
 the simulator's gear and power conventions from ThemeSimulatorBridge.swift.
 It uses only synthetic readings. Reference themes are not included here.
+
+The BMW iD6 R7 RunMS RAW preview uses the gear colors and indexed dial
+layout from the local BMW iD6 project (raw22/twin/tint.h and engine.h).
+The dial artwork comes from the selected theme file.
+
+The R7 dual-gauge charging screen is a firmware feature. id6charge.js
+embeds the original CHG and FONT streams from the same local project,
+with the charging glyphs and rendering logic from twin/assets.h and
+twin/face.c. It does not add a charging program to the theme.

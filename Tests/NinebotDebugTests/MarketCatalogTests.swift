@@ -40,10 +40,41 @@ final class MarketCatalogTests: XCTestCase {
         }
     }
 
+    func testBMWUsesOnlyThePinnedRunMSRawRevision() throws {
+        let local = MarketCatalog.featured.filter(\.isLocal)
+        XCTAssertEqual(local.map(\.id), ["bmw_id6_compat"])
+        let theme = try XCTUnwrap(local.first)
+        XCTAssertEqual(theme.version, "R7 RunMS RAW")
+        XCTAssertTrue(theme.downloadURLs.isEmpty)
+        let url = try XCTUnwrap(theme.bundled)
+        XCTAssertEqual(url.lastPathComponent, "BMW_iD6_R7_Boot.ntm")
+        let file = try theme.verify(Data(contentsOf: url))
+        XCTAssertEqual(file.data.count, 734_208)
+        XCTAssertEqual(sha256Hex(file.data), "4423f51814ed35e168153b7ddaf696943da15788ed7dc702f45ec567e18dffcd")
+        XCTAssertEqual(file.sum, 0x329e6a73)
+        XCTAssertTrue(file.usesNeedleSmoothing)
+        XCTAssertTrue(file.scenes.boot)
+        XCTAssertFalse(file.scenes.charge)
+        XCTAssertTrue(file.scenes.bmwCharge)
+        var other = file.data
+        other[other.count - 1] ^= 1
+        XCTAssertFalse(NTMFile.Scenes(other).bmwCharge)
+        XCTAssertFalse(file.hasVerifiedAlternative)
+        XCTAssertThrowsError(try theme.verify(NTMFile.bundledAlternative().data))
+
+        let otherRevision = MarketTheme(id: theme.id, name: theme.name, author: theme.author, description: "",
+                                        version: theme.version, size: theme.size, sha256: String(repeating: "0", count: 64),
+                                        crc32: theme.crc32, preview: "", download: theme.download, firmware: "", license: "")
+        XCTAssertFalse(otherRevision.valid)
+        XCTAssertNil(otherRevision.bundled)
+        XCTAssertNil(otherRevision.bundledCover)
+    }
+
     func testRemoteCatalogCannotRedirectToExternalOrBundledPaths() throws {
         let seed = try MarketCatalog.seed("index")
         let source = String(decoding: seed, as: UTF8.self)
-        for destination in ["https://example.com/t.ntm", "../theme.ntm", "theme.ntm", "BMW_iD6_V27_Compat.ntm", "pure_minimal%2Fpure_minimal.ntm"] {
+        for destination in ["https://example.com/t.ntm", "../theme.ntm", "theme.ntm", "BMW_iD6_V27_Compat.ntm",
+                            "BMW_iD6_R7_Boot.ntm", "pure_minimal%2Fpure_minimal.ntm"] {
             let raw = Data(source.replacingOccurrences(of: "pure_minimal/pure_minimal.ntm", with: destination).utf8)
             XCTAssertThrowsError(try MarketCatalog.decode(raw))
         }

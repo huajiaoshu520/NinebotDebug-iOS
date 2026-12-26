@@ -134,6 +134,16 @@ final class MarketCommunityTests: XCTestCase {
         XCTAssertTrue(combined.first?.isLocal == true)
     }
 
+    func testRemoteIndexesCannotClaimTheBundledBMWEntry() throws {
+        let raw = try JSONSerialization.jsonObject(with: MarketCatalog.seed("featured"))
+        let featured = try XCTUnwrap(raw as? [[String: Any]])
+        var bmw = try XCTUnwrap(featured.first { $0["id"] as? String == "bmw_id6_compat" })
+        bmw["source"] = "repository"
+        let data = try catalog([bmw, contribution()])
+        XCTAssertThrowsError(try MarketCatalog.decode(data))
+        XCTAssertEqual(try MarketCatalog.decode(data, source: .submissions).map(\.id), ["author_1"])
+    }
+
     func testETagRefreshAndOfflineRecoveryKeepSourcesSeparate() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

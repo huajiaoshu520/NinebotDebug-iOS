@@ -6,6 +6,9 @@ extension NTMFile {
     struct Scenes: Equatable {
         let boot: Bool
         let charge: Bool
+        // The new firmware recognizes this exact R7 revision and supplies
+        // its own charging screen. Never infer this from the slug alone.
+        let bmwCharge: Bool
 
         init(_ bytes: Data) {
             let flags = bytes.u32le(24)
@@ -26,6 +29,8 @@ extension NTMFile {
             }
             boot = flags & 1 != 0 && containsProgram(0)
             charge = flags & 128 != 0 && containsProgram(8)
+            bmwCharge = bytes.count == 734_208 &&
+                sha256Hex(bytes) == "4423f51814ed35e168153b7ddaf696943da15788ed7dc702f45ec567e18dffcd"
         }
 
         var description: String {

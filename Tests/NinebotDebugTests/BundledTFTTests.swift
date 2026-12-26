@@ -67,12 +67,24 @@ final class BundledTFTTests: XCTestCase {
         #endif
     }
 
+    func testBuild135ImportsStayIdentifiableAfterRawUpgrade() throws {
+        for (version, hash) in [
+            ("2.5.17", "424e1af10496fe113c000ad532547d97b43a8e0518eef385fc471c2c4ff6cbb0"),
+            ("2.6.2", "64001b832cec642ca7d472013cc46d6f604f054a578338b93f44d39d13ebfa1a")
+        ] {
+            let label = try XCTUnwrap(FirmwareCatalog.externalFirmwareLabel(sha256: hash, isTFT: true))
+            XCTAssertTrue(label.contains(version) && label.contains("Build 135"))
+            XCTAssertFalse(label.contains("RAW"))
+            XCTAssertThrowsError(try FirmwareCatalog.externalFirmwareLabel(sha256: hash, isTFT: false))
+        }
+    }
+
     func testMarket8KnownHashesAndShopOnlyPackaging() throws {
         let cases: [(FirmwareAsset, String, Int, String)] = [
-            (FirmwareCatalog.mmax2TftMarket8_257, "MMAX2_110P_TFT_v2.5.17_M3_95C_ref_card_toggle_Market8_QEMU.bin",
-             4_039_192, "424e1af10496fe113c000ad532547d97b43a8e0518eef385fc471c2c4ff6cbb0"),
-            (FirmwareCatalog.mmax2TftMarket8_262, "MMAX2_110P_TFT_v2.6.2_card_toggle_Market8_QEMU.bin",
-             4_000_768, "64001b832cec642ca7d472013cc46d6f604f054a578338b93f44d39d13ebfa1a")
+            (FirmwareCatalog.mmax2TftMarket8_257, "MMAX2_110P_TFT_v2.5.17_M3_95C_ref_card_toggle_RAW_Market8_QEMU.bin",
+             4_084_224, "aa391bca03a6831585594d67d9e5ae29f5bc3f33780d4ed37277bbabaec86e50"),
+            (FirmwareCatalog.mmax2TftMarket8_262, "MMAX2_110P_TFT_v2.6.2_card_toggle_RAW_Market8_QEMU.bin",
+             4_048_160, "8b160bc7a4ef75cdf92fb4400e644e260b2a65fe68037cf05b97cbaa8141eaa9")
         ]
         for (asset, name, size, hash) in cases {
             XCTAssertEqual(asset.fileName, name)

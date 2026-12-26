@@ -1233,8 +1233,19 @@ class NtmVM {
     const deadline = performance.now() + (this._frameNumber === 1 ? 1500 : 350);
     let pc = startOp, fuel = NTM.VM_FUEL, executed = 0;
     const hist = this.opHistogram;
+    // Only the pinned iD6 R7 package supplies this layer. Its boot branch
+    // reaches the face after the opening stripes. Leave needles and lamps
+    // to the original program, charging the full cost of the replaced ops.
+    const dialAt = !this.drawID6Dial ? -1 : progId === NTM.PROG_COCKPIT ? startOp
+      : progId === NTM.PROG_BOOT ? startOp + 421 : -1;
     while (pc < endOp && fuel > 0) {
       if ((executed & 31) === 0 && performance.now() > deadline) throw new Error('渲染超时');
+      if (pc === dialAt) {
+        if (fuel < 214 || pc + 214 > endOp) throw new Error('主题程序范围异常');
+        this.drawID6Dial(progId === NTM.PROG_BOOT ? 0 : reg[NTM.NR_GEAR_ID]);
+        pc += 214; fuel -= 214; executed += 214;
+        continue;
+      }
       fuel--; executed++;
       const ins = code[pc];
       const op = ins[0], a = ins[1], b = ins[2], c = ins[3], f0 = ins[4], f1 = ins[5], u0 = ins[6];

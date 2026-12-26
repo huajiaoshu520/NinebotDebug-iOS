@@ -12,11 +12,11 @@ trap 'rm -rf "$scratch"' EXIT
 verify_market8() (
   cd "$1"
   test "$(find . -type f ! -name .DS_Store | wc -l)" -eq 3
-  test "$(stat -f '%z' MMAX2_110P_TFT_v2.5.17_M3_95C_ref_card_toggle_Market8_QEMU.bin)" -eq 4039192
-  test "$(stat -f '%z' MMAX2_110P_TFT_v2.6.2_card_toggle_Market8_QEMU.bin)" -eq 4000768
+  test "$(stat -f '%z' MMAX2_110P_TFT_v2.5.17_M3_95C_ref_card_toggle_RAW_Market8_QEMU.bin)" -eq 4084224
+  test "$(stat -f '%z' MMAX2_110P_TFT_v2.6.2_card_toggle_RAW_Market8_QEMU.bin)" -eq 4048160
   shasum -a 256 -c - <<'SHA256'
-424e1af10496fe113c000ad532547d97b43a8e0518eef385fc471c2c4ff6cbb0  MMAX2_110P_TFT_v2.5.17_M3_95C_ref_card_toggle_Market8_QEMU.bin
-64001b832cec642ca7d472013cc46d6f604f054a578338b93f44d39d13ebfa1a  MMAX2_110P_TFT_v2.6.2_card_toggle_Market8_QEMU.bin
+aa391bca03a6831585594d67d9e5ae29f5bc3f33780d4ed37277bbabaec86e50  MMAX2_110P_TFT_v2.5.17_M3_95C_ref_card_toggle_RAW_Market8_QEMU.bin
+8b160bc7a4ef75cdf92fb4400e644e260b2a65fe68037cf05b97cbaa8141eaa9  MMAX2_110P_TFT_v2.6.2_card_toggle_RAW_Market8_QEMU.bin
 c445f66e15fe0823146e03a1eed9c65522566da62d208f71bcbfc9af04ff8422  NOTICE-MiOSFlasher-MIT.txt
 SHA256
 )
@@ -51,11 +51,19 @@ for edition in regular shop; do
     test -f "$app/PlugIns/TransferWidget.appex/TransferWidget"
     test -f "$app/Market/index.json"
     test -f "$app/ThemePreview/vm.js"
+    test -s "$app/ThemePreview/id6charge.js"
     verify_market8 "$app/Market8"
+    (cd "$app" && shasum -a 256 -c - <<'BMW'
+4423f51814ed35e168153b7ddaf696943da15788ed7dc702f45ec567e18dffcd  BMW_iD6_R7_Boot.ntm
+591a96d97992fa1d7dd38c09131e7b436d40fe407c8bafd3e838ce6974df2b8b  Market/bmw_id6_compat.png
+BMW
+    )
   else
     regular_version="$version"
     regular_build="$build"
     [[ "$id" == com.reawork.tftpatcher ]]
+    test ! -e "$app/BMW_iD6_R7_Boot.ntm"
+    test ! -e "$app/ThemePreview"
     test ! -e "$app/Market"
     test ! -e "$app/Market8"
     test ! -e "$app/PlugIns/TransferWidget.appex"

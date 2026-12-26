@@ -282,11 +282,14 @@ struct ThemeSceneSummary: View {
         VStack(alignment: .leading, spacing: 5) {
             Label(scenes.description, systemImage: "film")
                 .font(.subheadline.weight(.medium))
-            if scenes.boot || scenes.charge {
+            if scenes.bmwCharge {
+                Text("R7 文件包含主表和开机动画。双圆表充电页和设置样式由对应的 MKT2 RAW 动效固件提供。仅更新 App 不会改变旧仪表的显示。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else if scenes.boot || scenes.charge {
                 Text("本项目的开机和充电主题需要仪表端 MKT2 动效版。旧版也显示 MKT2，仅更新 App 无法开启动效。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            if !scenes.boot || !scenes.charge {
+            if !scenes.bmwCharge && (!scenes.boot || !scenes.charge) {
                 Text("主题未包含的画面沿用仪表默认显示。")
                     .font(.footnote).foregroundStyle(.secondary)
             }

@@ -53,7 +53,7 @@ final class NTMPreviewRenderer: NSObject, ObservableObject, WKNavigationDelegate
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
-        for name in ["vm", "preview"] {
+        for name in ["vm", "id6charge", "preview"] {
             guard let url = Bundle.main.url(forResource: name, withExtension: "js", subdirectory: "ThemePreview"),
                   let script = try? String(contentsOf: url, encoding: .utf8) else { break }
             config.userContentController.addUserScript(WKUserScript(
@@ -74,7 +74,7 @@ final class NTMPreviewRenderer: NSObject, ObservableObject, WKNavigationDelegate
             status = .failed("主题大小无效，请选择 1 MiB 以内的 .ntm 文件。")
             return
         }
-        guard webView.configuration.userContentController.userScripts.count == 2 else {
+        guard webView.configuration.userContentController.userScripts.count == 3 else {
             status = .failed("内置预览资源不完整，请重新安装应用。")
             return
         }
@@ -101,10 +101,11 @@ final class NTMPreviewRenderer: NSObject, ObservableObject, WKNavigationDelegate
         payload = nil
         let initial = controls
         let script = """
-        try { return window.preview.start(blob, state); }
+        try { return window.preview.start(blob, state, sha256); }
         catch (e) { return {error: e.message}; }
         """
-        webView.callAsyncJavaScript(script, arguments: ["blob": data.base64EncodedString(), "state": initial.arguments],
+        webView.callAsyncJavaScript(script, arguments: ["blob": data.base64EncodedString(), "state": initial.arguments,
+                                                        "sha256": data.count == 734_208 ? sha256Hex(data) : ""],
                                     in: nil, in: .defaultClient) { [weak self] result in
             guard let self, self.status == .loading else { return }
             self.timeout?.cancel()
