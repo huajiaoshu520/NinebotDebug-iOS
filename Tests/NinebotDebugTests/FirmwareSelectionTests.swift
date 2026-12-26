@@ -253,7 +253,7 @@ final class FirmwareSelectionTests: XCTestCase {
 
     @MainActor
     func testMarket8ImportedHashRequiresAuthenticated1RDAAndMatchingProfile() async {
-        for asset in [FirmwareCatalog.mmax2TftMarket8_257, FirmwareCatalog.mmax2TftMarket8_262] {
+        for asset in FirmwareCatalog.market8Assets {
             let file = CustomFirmware(name: "renamed.bin", data: Data(), sha256: asset.sha256,
                                       knownLabel: asset.label, containerChecked: true)
             for blocked in [vehicle("1RDA", authenticated: false), vehicle("1RDF"), vehicle("0WDA"), vehicle("ZZZZ")] {

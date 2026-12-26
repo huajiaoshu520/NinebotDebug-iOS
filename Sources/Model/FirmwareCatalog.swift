@@ -117,12 +117,12 @@ struct CustomFirmware {
     }
 
     var isMMAX2Tft262: Bool {
-        isMMAX2TftStock || isMMAX2TftCardToggle262 || sha256 == FirmwareCatalog.mmax2TftMarket8_262.sha256
+        isMMAX2TftStock || isMMAX2TftCardToggle262 || market8Asset?.tftVersion == "2.6.2"
     }
 
     var isMMAX2Reference: Bool {
         sha256 == FirmwareCatalog.mmax2TftReference.sha256 || sha256 == FirmwareCatalog.mmax2TftCardToggle.sha256
-            || sha256 == FirmwareCatalog.mmax2TftMarket8_257.sha256
+            || market8Asset?.tftVersion == "2.5.17"
     }
 }
 
@@ -514,24 +514,38 @@ enum FirmwareCatalog {
     // 两版都按完整哈希识别外部文件。仅商店版把这两个包放入版本列表和应用资源。
     static let mmax2TftMarket8_262 = FirmwareAsset(
         fileName: "MMAX2_110P_TFT_v2.6.2_card_toggle_Market8_QEMU.bin",
-        sha256: "f0291d489447f7ff115bef53527904b6b093d4ce4ce1b03c17230b61918da0bc",
+        sha256: "4aae5bbfb75627a4b83a4784a5966e1a899dbc0f995fb90696a8b9f319c387d2",
         storage: .encryptedTFT,
-        size: 3_998_064, label: "MMAX2 110P · TFT v2.6.2 · 八槽主题上传＋投屏小窗开关（测试版）",
+        size: 3_999_688, label: "MMAX2 110P · TFT v2.6.2 · 八槽主题上传＋投屏小窗开关 · MKT2（测试版）",
         thirdParty: true, tftVersion: "2.6.2"
     )
 
     static let mmax2TftMarket8_257 = FirmwareAsset(
         fileName: "MMAX2_110P_TFT_v2.5.17_M3_95C_ref_card_toggle_Market8_QEMU.bin",
-        sha256: "473c11c1a72d9a28f8d7a6a023ad559b02eed8c352b162dca37e7d5d7da84ec9",
+        sha256: "ca8f43979052a40de9daff7814cf4d03760422cc70b1f38bd30433e5d03b1887",
         storage: .encryptedTFT,
-        size: 4_034_344, label: "MMAX2 110P · TFT v2.5.17 · 八槽主题上传＋投屏小窗开关（M3 95C 参考测试版）",
+        size: 4_037_232, label: "MMAX2 110P · TFT v2.5.17 · 八槽主题上传＋投屏小窗开关 · MKT2（M3 95C 参考测试版）",
         thirdParty: true, tftVersion: "2.5.17"
     )
 
-    static let market8Assets = [mmax2TftMarket8_262, mmax2TftMarket8_257]
+    // Identify old imports by their own hash so renamed MKT1 files retain
+    // the same model, board, authentication and confirmation checks.
+    static let priorMarket8Assets = [
+        FirmwareAsset(fileName: "MKT1_262.bin",
+                      sha256: "f0291d489447f7ff115bef53527904b6b093d4ce4ce1b03c17230b61918da0bc",
+                      storage: .encryptedTFT, size: 3_998_064,
+                      label: "MMAX2 110P · TFT v2.6.2 · 八槽主题上传＋投屏小窗开关 · MKT1（旧版）",
+                      thirdParty: true, tftVersion: "2.6.2"),
+        FirmwareAsset(fileName: "MKT1_257.bin",
+                      sha256: "473c11c1a72d9a28f8d7a6a023ad559b02eed8c352b162dca37e7d5d7da84ec9",
+                      storage: .encryptedTFT, size: 4_034_344,
+                      label: "MMAX2 110P · TFT v2.5.17 · 八槽主题上传＋投屏小窗开关 · MKT1（M3 95C 参考旧版）",
+                      thirdParty: true, tftVersion: "2.5.17")
+    ]
+    static let market8Assets = [mmax2TftMarket8_262, mmax2TftMarket8_257] + priorMarket8Assets
 
     static func market8Note(for asset: FirmwareAsset) -> String {
-        let source = asset.sha256 == mmax2TftMarket8_257.sha256 ? "底包来自 M3 95C，尚未确认与 MMAX2 110P 的硬件兼容性。" : ""
+        let source = asset.tftVersion == "2.5.17" ? "底包来自 M3 95C，尚未确认与 MMAX2 110P 的硬件兼容性。" : ""
         return "八槽主题上传测试版，仅限 MMAX2 110P（1RDA）。" + source
             + "仅在 QEMU 模拟验证，未实车验证。请核对硬件和版本，刷错可能导致仪表无法启动。投屏小窗默认开启，关闭会隐藏车速、挡位和电量。"
     }

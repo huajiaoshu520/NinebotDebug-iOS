@@ -4,6 +4,7 @@ import ImageIO
 struct ThemeMarketView: View {
     let choose: (NTMFile) -> Void
     @State private var library = MarketLibrary()
+    @State private var coverGeneration: Int?
     @State private var submissions: [MarketTheme] = []
     @State private var repository = (try? MarketCatalog.decode(MarketCatalog.seed("index"))) ?? []
     @State private var featured = MarketCatalog.featured
@@ -67,8 +68,8 @@ struct ThemeMarketView: View {
                                         Text("投稿").fontWeight(.medium).foregroundStyle(.indigo)
                                     }
                                     Text(row.sizeText)
-                                    if row.sha256 == NTMFile.previewOnlyDigest {
-                                        Text("仅预览").foregroundStyle(.orange)
+                                    if NTMFile.market2Digests.contains(row.sha256) {
+                                        Text("需 MKT2").foregroundStyle(.indigo)
                                     } else if row.bundled != nil {
                                         Text("内置").foregroundStyle(.blue)
                                     } else if saved.contains(row.sha256) {
@@ -103,7 +104,19 @@ struct ThemeMarketView: View {
             if let prior = try? await library.entries(refresh: false) { repository = prior }
             submissions = (try? await library.entries(refresh: false, source: .submissions)) ?? []
             saved = await library.downloaded(entries)
+            coverGeneration = await MarketCoverCache.shared.generation
             await refresh()
+        }
+        .task(id: preloadIDs) {
+            guard let token = coverGeneration, scope != .offline else { return }
+            await MarketCoverCache.shared.preload(entries, generation: token)
+        }
+    }
+
+    private var preloadIDs: [String] {
+        guard let token = coverGeneration, scope != .offline else { return [] }
+        return [String(token)] + entries.compactMap { entry in
+            entry.previewURL.map { $0.absoluteString + entry.sha256 }
         }
     }
 
@@ -139,15 +152,11 @@ struct ThemeMarketView: View {
         return ZStack {
             LinearGradient(colors: [color.opacity(0.78), color.opacity(0.24)], startPoint: .topLeading, endPoint: .bottomTrailing)
             Image(systemName: theme.isLocal ? "gauge" : "speedometer").font(.title).foregroundStyle(.white)
-            if theme.bundled != nil, let url = Bundle.main.url(forResource: theme.id, withExtension: "png", subdirectory: "Market"),
+            if let url = theme.bundledCover,
                let image = UIImage(contentsOfFile: url.path) {
                 Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
-            } else if scope != .offline && theme.source == .submissions {
-                SubmissionCover(theme: theme, library: library)
-            } else if scope != .offline, let url = theme.previewURL {
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image { image.resizable().aspectRatio(contentMode: .fit) }
-                }
+            } else if let token = coverGeneration, theme.previewURL != nil {
+                MarketCoverImage(theme: theme, generation: token, online: scope != .offline)
             }
         }
         .frame(width: 112, height: 63).clipShape(RoundedRectangle(cornerRadius: 10))
@@ -155,9 +164,10 @@ struct ThemeMarketView: View {
     }
 }
 
-private struct SubmissionCover: View {
+private struct MarketCoverImage: View {
     let theme: MarketTheme
-    let library: MarketLibrary
+    let generation: Int
+    let online: Bool
     @State private var thumbnail: CGImage?
 
     var body: some View {
@@ -166,15 +176,10 @@ private struct SubmissionCover: View {
                 Image(decorative: thumbnail, scale: 1).resizable().aspectRatio(contentMode: .fit)
             }
         }
-        .task(id: theme.sha256) {
+        .task(id: "\(generation)-\(online)-\(theme.previewURL?.absoluteString ?? "")-\(theme.sha256)") {
             thumbnail = nil
-            guard let bytes = try? await library.submissionCover(theme), !Task.isCancelled,
-                  let source = CGImageSourceCreateWithData(bytes as CFData, nil) else { return }
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceThumbnailMaxPixelSize: 336
-            ]
-            thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+            let image = await MarketCoverCache.shared.image(theme, generation: generation, online: online)
+            if !Task.isCancelled { thumbnail = image }
         }
     }
 }
@@ -204,16 +209,15 @@ private struct MarketDetail: View {
                     Button { preview = true } label: {
                         Label("交互预览", systemImage: "play.rectangle.fill")
                     }.accessibilityIdentifier("previewMarketTheme")
-                    if file.previewOnly {
-                        Label(NTMFile.previewOnlyReason, systemImage: "eye").font(.footnote)
-                    } else {
-                        Button { choose(file) } label: {
-                            Label("选用此主题", systemImage: "checkmark.circle")
-                        }.accessibilityIdentifier("selectMarketTheme")
-                        if file.manual8Incompatibility != nil {
-                            Label("需要支持商店主题的八槽仪表。旧版八槽仅可预览。", systemImage: "info.circle")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
+                    Button { choose(file) } label: {
+                        Label("选用此主题", systemImage: "checkmark.circle")
+                    }.accessibilityIdentifier("selectMarketTheme")
+                    if file.requiresMarket2 {
+                        Label("需要 MKT2 商店八槽版。可在上传页刷新槽位，查看仪表接收端版本。", systemImage: "info.circle")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else if file.manual8Incompatibility != nil {
+                        Label("支持商店八槽版 MKT1 和 MKT2。", systemImage: "checkmark.circle")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                 } else {
                     Button { attempt += 1 } label: {
@@ -222,9 +226,7 @@ private struct MarketDetail: View {
                 }
                 if !message.isEmpty { Text(message).font(.footnote).foregroundStyle(.secondary) }
             } footer: {
-                if theme.sha256 != NTMFile.previewOnlyDigest {
-                    Text("选用后返回上传页。仪表仍需手动开启接收并单独确认上传。")
-                }
+                Text("选用后返回上传页。仪表仍需手动开启接收并单独确认上传。")
             }
 
             Section("文件信息") {

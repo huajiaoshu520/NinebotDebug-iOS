@@ -70,9 +70,9 @@ final class BundledTFTTests: XCTestCase {
     func testMarket8KnownHashesAndShopOnlyPackaging() throws {
         let cases: [(FirmwareAsset, String, Int, String)] = [
             (FirmwareCatalog.mmax2TftMarket8_257, "MMAX2_110P_TFT_v2.5.17_M3_95C_ref_card_toggle_Market8_QEMU.bin",
-             4_034_344, "473c11c1a72d9a28f8d7a6a023ad559b02eed8c352b162dca37e7d5d7da84ec9"),
+             4_037_232, "ca8f43979052a40de9daff7814cf4d03760422cc70b1f38bd30433e5d03b1887"),
             (FirmwareCatalog.mmax2TftMarket8_262, "MMAX2_110P_TFT_v2.6.2_card_toggle_Market8_QEMU.bin",
-             3_998_064, "f0291d489447f7ff115bef53527904b6b093d4ce4ce1b03c17230b61918da0bc")
+             3_999_688, "4aae5bbfb75627a4b83a4784a5966e1a899dbc0f995fb90696a8b9f319c387d2")
         ]
         for (asset, name, size, hash) in cases {
             XCTAssertEqual(asset.fileName, name)

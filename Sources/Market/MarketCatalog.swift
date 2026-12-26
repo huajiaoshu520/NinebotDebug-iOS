@@ -72,6 +72,12 @@ struct MarketTheme: Decodable, Identifiable, Sendable {
         return file
     }
 
+    var bundledCover: URL? {
+        // Only locally pinned content may use an embedded dashboard thumbnail.
+        guard source == .repository, isLocal || isVendor || bundled != nil else { return nil }
+        return Bundle.main.url(forResource: id, withExtension: "png", subdirectory: "Market")
+    }
+
     var bundled: URL? {
         if isLocal { return Bundle.main.url(forResource: "BMW_iD6_V27_Compat", withExtension: "ntm") }
         if source == .repository && !isVendor && id == "pure_minimal" && sha256 == "7c0b752ea60c4418ece1fd033f88887f4925af4495a48aaecfd826fadc10ff54" {
@@ -183,14 +189,15 @@ actor MarketLibrary {
     }
 
     private func fetch(_ url: URL, limit: Int, source: MarketSource,
-                       etag: String? = nil) async throws -> (body: Data, response: HTTPURLResponse) {
+                       etag: String? = nil, exactURL: Bool = false) async throws -> (body: Data, response: HTTPURLResponse) {
         var request = URLRequest(url: url)
         if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
-        let delegate = source == .submissions ? SubmissionRequest() : nil
+        let restrictOrigin = source == .submissions || exactURL
+        let delegate = restrictOrigin ? SubmissionRequest() : nil
         let (stream, result) = try await session.bytes(for: request, delegate: delegate)
         defer { stream.task.cancel() }
         guard let http = result as? HTTPURLResponse, result.url?.scheme == "https",
-              source != .submissions || result.url == url else {
+              !restrictOrigin || result.url == url else {
             throw NTMFile.Failure("主题来源与目录不符。")
         }
         if http.statusCode == 304, etag != nil { return (Data(), http) }
@@ -244,6 +251,18 @@ actor MarketLibrary {
             throw NTMFile.Failure("主题缺少预览图。")
         }
         return try await fetch(url, limit: 2_097_152, source: .submissions).body
+    }
+
+    func coverData(_ theme: MarketTheme) async throws -> Data {
+        if theme.source == .submissions { return try await submissionCover(theme) }
+        guard theme.previewURL != nil else { throw NTMFile.Failure("主题缺少预览图。") }
+        for base in theme.source.bases {
+            do {
+                let url = base.appendingPathComponent(theme.preview)
+                return try await fetch(url, limit: 2_097_152, source: theme.source, exactURL: true).body
+            } catch { try Task.checkCancellation() }
+        }
+        throw NTMFile.Failure("暂时无法获取主题封面。")
     }
 
     private func cachedURL(_ theme: MarketTheme) -> URL {

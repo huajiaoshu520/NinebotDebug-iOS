@@ -635,7 +635,7 @@ extension MTHClientTests {
         let entry = try XCTUnwrap(MarketCatalog.decode(MarketCatalog.seed("index")).first { $0.id == "pure_minimal" })
         let file = try entry.verify(Data(contentsOf: XCTUnwrap(entry.bundled)))
         XCTAssertNotNil(file.manual8Incompatibility)
-        for suffix in ["", "MKT0", "MKT1_extra", "MKT1"] {
+        for suffix in ["", "MKT0", "MKT1_extra", "MKT2_extra", "MKT1", "MKT2"] {
             let device = ThemeDevice()
             device.adjust = { request, reply in
                 if request[5] == 1 { reply.append(contentsOf: suffix.utf8) }
@@ -643,7 +643,7 @@ extension MTHClientTests {
             // Simulate a full receiver, so the test never initiates a DATA transfer.
             device.reject = { $0[5] == 16 ? 3 : 0 }
             XCTAssertThrowsError(try device.client().upload(file, activate: false) { _, _ in })
-            XCTAssertEqual(device.ops, suffix == "MKT1" ? [1, 16] : [1])
+            XCTAssertEqual(device.ops, ["MKT1", "MKT2"].contains(suffix) ? [1, 16] : [1])
         }
     }
 }

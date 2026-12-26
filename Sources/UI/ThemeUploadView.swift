@@ -88,32 +88,18 @@ struct ThemeUploadView: View {
                     Button { preview = true } label: {
                         Label("预览所选主题", systemImage: "play.rectangle")
                     }.accessibilityIdentifier("previewSelected")
-                    if selected.previewOnly {
-                        Text(NTMFile.previewOnlyReason).font(.footnote).foregroundStyle(.orange)
+                    if selected.requiresMarket2 && catalog?.market2 != true {
+                        Text("需要 MKT2 商店八槽版。点「刷新主题槽位」可查看接收端版本。")
+                            .font(.footnote).foregroundStyle(.secondary)
                     } else if selected.manual8Incompatibility != nil && catalog?.marketReceiver != true {
-                        Text("此主题需要商店兼容版仪表。传输前会自动核对，旧八槽版仅可预览。")
-                            .font(.footnote).foregroundStyle(.orange)
-                    }
-                }
-                if let selected = file, selected.usesNeedleSmoothing {
-                    Label("主表使用平滑指针，早期八槽仪表不支持。支持此功能的仪表可以继续用原文件。", systemImage: "exclamationmark.triangle")
-                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    if selected.hasVerifiedAlternative {
-                        Button("使用兼容副本") {
-                            do {
-                                let copy = try selected.compatibleCopy()
-                                file = copy
-                                info = "已选择兼容副本。双指针直接跟随读数，原文件保留。开机动画取决于仪表支持。"
-                                model.appendLog("[NTM] 已选择并校验兼容副本，\(copy.data.count) 字节")
-                            } catch { info = error.localizedDescription }
-                        }
-                        .accessibilityIdentifier("useCompatibleTheme")
+                        Text("需要商店八槽版 MKT1 或 MKT2，上传前会自动核对。")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
                 Toggle("上传后启用", isOn: $activate)
                 Button("上传到仪表") {
                     if let file { start(.upload(file, activate)) }
-                }.disabled(!enabled || file == nil || file?.previewOnly == true)
+                }.disabled(!enabled || file == nil)
             } header: { Text("上传主题") }
             footer: {
                 Text("先连接仪表热点，点「确认上传」后才会发送主题。请保持 App 在前台。短时断线可在本次接收中续传，仪表会自动分配槽位。")
@@ -192,7 +178,7 @@ struct ThemeUploadView: View {
     private func slots(_ list: MTHCatalog) -> some View {
         Section {
             if list.marketReceiver {
-                Label("已识别商店八槽版", systemImage: "checkmark.seal").foregroundStyle(.green)
+                Label(list.market2 ? "商店八槽版 · MKT2" : "商店八槽版 · MKT1", systemImage: "checkmark.seal").foregroundStyle(.green)
             }
             if list.active == 255 {
                 Label("内置主题使用中", systemImage: "checkmark.circle.fill").foregroundStyle(.green)

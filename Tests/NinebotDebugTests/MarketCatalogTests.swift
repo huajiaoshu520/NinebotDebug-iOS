@@ -1,8 +1,24 @@
 import Foundation
+import ImageIO
 import XCTest
 @testable import NinebotDebug
 
 final class MarketCatalogTests: XCTestCase {
+    func testPinnedCoverThumbnailsDecodeWithoutNetwork() throws {
+        let catalog = try MarketCatalog.decode(MarketCatalog.seed("index"))
+        for theme in MarketCatalog.featured + catalog {
+            if theme.bundled == nil && !theme.isVendor {
+                XCTAssertNil(theme.bundledCover)
+                continue
+            }
+            let path = try XCTUnwrap(theme.bundledCover)
+            let source = try XCTUnwrap(CGImageSourceCreateWithURL(path as CFURL, nil))
+            let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            XCTAssertGreaterThanOrEqual(image.width, 112)
+            XCTAssertGreaterThanOrEqual(image.height, 63)
+        }
+    }
+
     func testBundledCatalogAndVerifiedOfflinePackages() async throws {
         let library = MarketLibrary(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         let community = try await library.entries(refresh: false)
@@ -60,9 +76,9 @@ final class MarketCatalogTests: XCTestCase {
 }
 
 extension MarketCatalogTests {
-    func testOnlyTheUnsupportedReferenceDigestIsPreviewOnly() throws {
+    func testOnlyXiaomiAmongFeaturedRequiresMarket2() throws {
         let catalog = MarketCatalog.featured
-        XCTAssertEqual(catalog.filter { $0.sha256 == NTMFile.previewOnlyDigest }.map(\.id), ["xiaomi_os"])
-        XCTAssertFalse(try NTMFile.bundledAlternative().previewOnly)
+        XCTAssertEqual(catalog.filter { NTMFile.market2Digests.contains($0.sha256) }.map(\.id), ["xiaomi_os"])
+        XCTAssertFalse(try NTMFile.bundledAlternative().requiresMarket2)
     }
 }

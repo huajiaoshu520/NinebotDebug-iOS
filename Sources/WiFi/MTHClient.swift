@@ -17,6 +17,7 @@ struct MTHCatalog: Sendable, Equatable {
     var storage: ThemeStorage? = nil
     var storageRequested = false
     var marketReceiver = false
+    var market2 = false
 }
 
 /// A catalog read proved storage succeeded, but the requested activation did not.
@@ -75,6 +76,7 @@ final class MTHClient {
     private var sequence = UInt32.random(in: 1...UInt32.max)
     private var limit = 0
     private var marketReceiver = false
+    private var market2 = false
     private static let maximum = 1_048_576
 
     convenience init(host: String) {
@@ -161,7 +163,8 @@ final class MTHClient {
         guard hello.crc == 0x314D544E else {
             throw Failure.invalid("仪表不支持当前八槽主题服务，请核对固件版本。")
         }
-        marketReceiver = hello.body == Data("MKT1".utf8)
+        market2 = hello.body == Data("MKT2".utf8)
+        marketReceiver = market2 || hello.body == Data("MKT1".utf8)
         limit = hello.offset == 0 ? Self.maximum : min(hello.offset, Self.maximum)
     }
 
@@ -336,7 +339,7 @@ final class MTHClient {
         }
         onStage("LIST 已用 \(slots.count)/8，\(first.slot == 255 ? "内置主题" : "当前槽位 \(first.slot + 1)")")
         return MTHCatalog(slots: slots, active: first.slot, sequence: first.crc,
-                          transport: transport, limit: limit, marketReceiver: marketReceiver)
+                          transport: transport, limit: limit, marketReceiver: marketReceiver, market2: market2)
     }
 
     // 在写入 Flash 后丢失应答时只重新读取目录，决不补发提交、删除或清除接收缓冲区。
@@ -396,7 +399,7 @@ final class MTHClient {
 
     func upload(_ file: NTMFile, activate: Bool,
                 progress: @escaping @Sendable (Int, Int) -> Void) throws -> MTHCatalog {
-        guard !file.previewOnly else { throw Failure.invalid(NTMFile.previewOnlyReason) }
+        let requiresMarket2 = file.requiresMarket2
         let total = file.data.count
         guard let slug = Self.string(file.data[28..<48]), !slug.isEmpty else {
             throw Failure.invalid("主题包缺少有效的主题标识。")
@@ -412,6 +415,8 @@ final class MTHClient {
         try connect()
         let legacyReason = file.manual8Incompatibility
         func checkSize() throws {
+            // Check again on each reconnect, before BEGIN or a resumed DATA.
+            if requiresMarket2 && !market2 { throw Failure.invalid(NTMFile.market2Reason) }
             if !marketReceiver {
                 if let reason = legacyReason { throw Failure.invalid("当前八槽仪表不支持此主题。"+reason+" 未发送主题。") }
                 if slug.contains(".") { throw Failure.invalid("此主题标识需要商店兼容仪表。") }

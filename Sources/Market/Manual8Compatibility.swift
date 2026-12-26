@@ -1,11 +1,22 @@
 import Foundation
 
 extension NTMFile {
-    // In the MKT1 bench test this exact file did not establish a readable speed.
-    // A matching name alone is not enough to reject a different revision.
-    static let previewOnlyDigest = "6bfce2b6486d51de5bfbf761a129de78b257e4d16bc8621b65090e365d2e3868"
-    var previewOnly: Bool { data.count == 868600 && sha256Hex(data) == Self.previewOnlyDigest }
-    static let previewOnlyReason = "此版本的启动画面无法确认车速显示，仅支持手机预览。"
+    /// Only these exact revisions depend on the new renderer. File names and
+    /// community metadata can change independently of the actual program.
+    static let market2Digests: Set<String> = [
+        "6bfce2b6486d51de5bfbf761a129de78b257e4d16bc8621b65090e365d2e3868", // xiaomi_os
+        "6c7fb59516074534d0b3b14eaca3068e937c5e8960c2eaea07be3344538711ac", // event_horizon
+        "1ce1e802e5daa19d5df0bfbd476d4227a0d5798b4eba1dee0f82da47b3bfb6bb", // crimson_glitch
+        "e31530c459e474f3ba395fb63f288000fc1b29cf418f583811457212115b0354", // chuunibyou_r30
+        "51709bffe665ec2089e5b1d57e1b1e204f9c1992942534668703e595cf6464a1", // asuka_eva02
+        "920cd1792ed277a1c9d0381baa3d32d9495a3c952c91e095a2b964e8226961a2", // asuka_ignition
+        "c559ef74cf57e74aed892e55b084d9abd3b4ed1b32246256cb3c0d707cd051af", // rei_redsea_v41
+        "0c99ad4e28f1fc13a24c490a4e5d29fbc3b6890e9a62903356a6f277ec361d2e", // horizon_os21_src
+        "3371eafc74b3a6b0f22fdf2b818d89f0137cadb74936a126938b0b3bcb4ce1da", // redeye
+        "fd9b581711e8310d332a0d23adec082e0036a94a389a403319e97e1c02dc73ca", // ultrazero
+    ]
+    var requiresMarket2: Bool { Self.market2Digests.contains(sha256Hex(data)) }
+    static let market2Reason = "该主题需要 MKT2 商店八槽版。请核对仪表接收端版本，未发送主题。"
 
     /// 仅预判 Manual8 在提交时一定会拒绝的主表指令。nil 不代表已通过仪表试绘。
     var manual8Incompatibility: String? { Self.manual8Incompatibility(in: data) }

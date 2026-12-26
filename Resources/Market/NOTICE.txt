@@ -3,3 +3,4 @@ https://github.com/Boos4721/MiOSFlasher/tree/01a9b264980e38939a3c0d84fbe8e2543f1
 The community index links to the authors' original files. All rights in third-party themes remain with their creators.
 Reference package checksums from upstream v1.7.0
 https://github.com/ampm801031-ux/ninebot-tft-miui-firmware/releases/tag/v1.7.0
+The five featured thumbnails show local dashboard previews rendered from the listed themes. See featured.json for authors and versions.

@@ -936,9 +936,9 @@ extension TftWiFiOtaTransferTests {
     #if THEME_STORE && !NTM_LOCAL
     func testMarket8TFTsSendAllOriginalBytesIncludingPartialFinalPackets() async throws {
         try await checkMMAX2BIN(.mmax2TftMarket8_257, asset: FirmwareCatalog.mmax2TftMarket8_257,
-                                writes: 31_519, tail: 40)
+                                writes: 31_541, tail: 112)
         try await checkMMAX2BIN(.mmax2TftMarket8_262, asset: FirmwareCatalog.mmax2TftMarket8_262,
-                                writes: 31_235, tail: 112)
+                                writes: 31_248, tail: 72)
     }
     #endif
 

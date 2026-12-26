@@ -69,6 +69,10 @@ struct SettingsTabView: View {
                     Text("外观与安全")
                 }
 
+                #if THEME_STORE
+                MarketCoverSettings()
+                #endif
+
                 Section {
                     NavigationLink {
                         FirmwareHashView(model: model)
@@ -146,6 +150,53 @@ struct SettingsTabView: View {
         }
     }
 }
+
+#if THEME_STORE
+private struct MarketCoverSettings: View {
+    @State private var size: Int64?
+    @State private var clearing = false
+    @State private var message = ""
+
+    var body: some View {
+        Section {
+            HStack {
+                Label {
+                    Text("主题封面缓存")
+                } icon: {
+                    IconTile(symbol: "photo.on.rectangle", tint: .indigo)
+                }
+                Spacer()
+                Text(size.map { $0 == 0 ? "0 字节" : ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")
+                    .foregroundStyle(.secondary)
+            }
+            Button("清理封面缓存") {
+                clearing = true
+                Task {
+                    do {
+                        try await MarketCoverCache.shared.clear()
+                        size = 0
+                        message = "封面缓存已清理。"
+                    } catch {
+                        size = try? await MarketCoverCache.shared.size()
+                        message = "清理未完成，请稍后重试。"
+                    }
+                    clearing = false
+                }
+            }
+            .disabled(clearing)
+            .accessibilityIdentifier("clearMarketCoverCache")
+        } header: {
+            Text("主题市场")
+        } footer: {
+            Text(message + "已下载的主题和目录会保留。下次打开主题市场时将重新加载封面。")
+        }
+        .task {
+            let current = try? await MarketCoverCache.shared.size()
+            if !Task.isCancelled && !clearing { size = current }
+        }
+    }
+}
+#endif
 
 struct ReleaseUpdateBanner: View {
     let version: AppVersion

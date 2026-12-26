@@ -16,7 +16,7 @@
   {
     "id": "bmw_id8",
     "name": "BMW iD8",
-    "description": "适用于支持对应绘图指令的仪表。旧版八槽固件仅可在手机预览。",
+    "description": "支持商店八槽版 MKT1 和 MKT2，可直接上传原主题。",
     "author": "ampm801031-ux",
     "version": "1.7.0",
     "size": 961528,
@@ -30,7 +30,7 @@
   {
     "id": "eva_system01",
     "name": "EVA System 01",
-    "description": "适用于支持对应绘图指令的仪表。旧版八槽固件仅可在手机预览。",
+    "description": "支持商店八槽版 MKT1 和 MKT2，可直接上传原主题。",
     "author": "ampm801031-ux",
     "version": "1.7.0",
     "size": 473620,
@@ -44,7 +44,7 @@
   {
     "id": "ktm_track_big",
     "name": "KTM Track Big",
-    "description": "适用于支持对应绘图指令的仪表。旧版八槽固件仅可在手机预览。",
+    "description": "支持商店八槽版 MKT1 和 MKT2，可直接上传原主题。",
     "author": "ampm801031-ux",
     "version": "1.7.0",
     "size": 495280,
@@ -58,7 +58,7 @@
   {
     "id": "xiaomi_os",
     "name": "Xiaomi OS",
-    "description": "适用于支持对应绘图指令的仪表。旧版八槽固件仅可在手机预览。",
+    "description": "支持商店八槽版 MKT2，使用主题原有的大号车速数字。",
     "author": "ampm801031-ux",
     "version": "1.7.0",
     "size": 868600,
