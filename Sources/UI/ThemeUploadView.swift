@@ -54,6 +54,12 @@ struct ThemeUploadView: View {
                 }
             }
             Section {
+                #if !NTM_LOCAL
+                if model.profile == .mmax2 {
+                    Text("MMAX2 110P 的八槽测试版位于「刷机 → TFT」对应版本分组。原厂版和仅有小窗开关的版本不支持主题上传。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                #endif
                 Text("停车挂 P 挡，在仪表「设置 → 接收主题」按右键开启接收。操作完成后按左键停止接收。")
                     .font(.footnote).foregroundStyle(.secondary)
                 Button("刷新主题槽位") { start(.refresh) }.disabled(!enabled)

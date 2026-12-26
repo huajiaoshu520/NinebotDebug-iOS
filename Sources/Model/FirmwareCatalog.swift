@@ -112,10 +112,17 @@ struct CustomFirmware {
         sha256 == FirmwareCatalog.mmax2TftCardToggle262.sha256
     }
 
-    var isMMAX2Tft262: Bool { isMMAX2TftStock || isMMAX2TftCardToggle262 }
+    var market8Asset: FirmwareAsset? {
+        FirmwareCatalog.market8Assets.first { $0.sha256 == sha256 }
+    }
+
+    var isMMAX2Tft262: Bool {
+        isMMAX2TftStock || isMMAX2TftCardToggle262 || sha256 == FirmwareCatalog.mmax2TftMarket8_262.sha256
+    }
 
     var isMMAX2Reference: Bool {
         sha256 == FirmwareCatalog.mmax2TftReference.sha256 || sha256 == FirmwareCatalog.mmax2TftCardToggle.sha256
+            || sha256 == FirmwareCatalog.mmax2TftMarket8_257.sha256
     }
 }
 
@@ -504,6 +511,31 @@ enum FirmwareCatalog {
         tftVersion: "2.5.17"
     )
 
+    // 两版都按完整哈希识别外部文件。仅商店版把这两个包放入版本列表和应用资源。
+    static let mmax2TftMarket8_262 = FirmwareAsset(
+        fileName: "MMAX2_110P_TFT_v2.6.2_card_toggle_Market8_QEMU.bin",
+        sha256: "f0291d489447f7ff115bef53527904b6b093d4ce4ce1b03c17230b61918da0bc",
+        storage: .encryptedTFT,
+        size: 3_998_064, label: "MMAX2 110P · TFT v2.6.2 · 八槽主题上传＋投屏小窗开关（测试版）",
+        thirdParty: true, tftVersion: "2.6.2"
+    )
+
+    static let mmax2TftMarket8_257 = FirmwareAsset(
+        fileName: "MMAX2_110P_TFT_v2.5.17_M3_95C_ref_card_toggle_Market8_QEMU.bin",
+        sha256: "473c11c1a72d9a28f8d7a6a023ad559b02eed8c352b162dca37e7d5d7da84ec9",
+        storage: .encryptedTFT,
+        size: 4_034_344, label: "MMAX2 110P · TFT v2.5.17 · 八槽主题上传＋投屏小窗开关（M3 95C 参考测试版）",
+        thirdParty: true, tftVersion: "2.5.17"
+    )
+
+    static let market8Assets = [mmax2TftMarket8_262, mmax2TftMarket8_257]
+
+    static func market8Note(for asset: FirmwareAsset) -> String {
+        let source = asset.sha256 == mmax2TftMarket8_257.sha256 ? "底包来自 M3 95C，尚未确认与 MMAX2 110P 的硬件兼容性。" : ""
+        return "八槽主题上传测试版，仅限 MMAX2 110P（1RDA）。" + source
+            + "仅在 QEMU 模拟验证，未实车验证。请核对硬件和版本，刷错可能导致仪表无法启动。投屏小窗默认开启，关闭会隐藏车速、挡位和电量。"
+    }
+
     // MARK: - 选择
 
     static let cz90Stock = FirmwareAsset(
@@ -640,7 +672,14 @@ enum FirmwareCatalog {
         case .mz3_30:
             assets += [mz3SpeedToggle, mz3TftEgg]
         case .mmax2:
-            assets += [mmax2TftCardToggle262, mmax2TftReference, mmax2TftCardToggle]
+            assets.append(mmax2TftCardToggle262)
+            #if THEME_STORE && !NTM_LOCAL
+            assets.append(mmax2TftMarket8_262)
+            #endif
+            assets += [mmax2TftReference, mmax2TftCardToggle]
+            #if THEME_STORE && !NTM_LOCAL
+            assets.append(mmax2TftMarket8_257)
+            #endif
         case .nzmix:
             assets.append(nzmixPurpleStrobe)
         default:
@@ -700,6 +739,14 @@ enum FirmwareCatalog {
     }
 
     static func readBundled(_ fileName: String) -> Data? {
+        if market8Assets.contains(where: { $0.fileName == fileName }) {
+            #if THEME_STORE && !NTM_LOCAL
+            guard let url = Bundle.main.url(forResource: fileName, withExtension: nil, subdirectory: "Market8") else { return nil }
+            return try? Data(contentsOf: url)
+            #else
+            return nil
+            #endif
+        }
         if let direct = readFile(fileName) { return direct }
         // 仅清单内的 DIS 可从增量还原。TFT 必须直接读取原始 BIN。
         guard fileName.hasSuffix(".fw"),
@@ -866,6 +913,9 @@ enum FirmwareCatalog {
         if retiredTFTHashes.contains(sha256) {
             throw BLEError.message("该开机动画固件已被禁用")
         }
+        if !isTFT && market8Assets.contains(where: { $0.sha256 == sha256 }) {
+            throw BLEError.message("八槽主题上传固件仅用于 TFT，不能导入 DIS。")
+        }
         if !isTFT && (sha256 == mmax2TftStock.sha256 || sha256 == mmax2TftCardToggle262.sha256) {
             throw BLEError.message("这是 MMAX2 110P 的 TFT v2.6.2 固件，请从自定义 TFT 入口选择。")
         }
@@ -876,7 +926,7 @@ enum FirmwareCatalog {
     private static let knownTFTAssets = [
         tftStock, f2zTft, mz3StockTft.labeled("TFT 原厂 v607（v2.5.15，共用载荷）"),
         mz3TftEgg, mzMixPowerPanel, mmax2TftStock, mmax2TftCardToggle262, mmax2TftReference, mmax2TftCardToggle,
-    ] + mzMixThemes
+    ] + mzMixThemes + market8Assets
 
     private static let knownDISAssets = [
         mzmix25Stock.labeled("DIS 原厂 v3.1.5（MZ MIX 25 与 MZMAX2025 共用载荷）"),

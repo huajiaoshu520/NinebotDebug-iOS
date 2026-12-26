@@ -22,10 +22,15 @@ final class BundledTFTTests: XCTestCase {
 
     func testTFTGroupsKeepReferencePackagesAndSharedAliasesSeparate() {
         let groups = FirmwareCatalog.tftGroups(for: .mmax2)
-        XCTAssertEqual(groups.map { $0.assets.map(\.fileName) }, [
-            [FirmwareCatalog.mmax2TftStock.fileName, FirmwareCatalog.mmax2TftCardToggle262.fileName],
-            [FirmwareCatalog.mmax2TftReference.fileName, FirmwareCatalog.mmax2TftCardToggle.fileName]
-        ])
+        let v262 = [FirmwareCatalog.mmax2TftStock.fileName, FirmwareCatalog.mmax2TftCardToggle262.fileName]
+        let v257 = [FirmwareCatalog.mmax2TftReference.fileName, FirmwareCatalog.mmax2TftCardToggle.fileName]
+        #if THEME_STORE && !NTM_LOCAL
+        let expected = [v262 + [FirmwareCatalog.mmax2TftMarket8_262.fileName],
+                        v257 + [FirmwareCatalog.mmax2TftMarket8_257.fileName]]
+        #else
+        let expected = [v262, v257]
+        #endif
+        XCTAssertEqual(groups.map { $0.assets.map(\.fileName) }, expected)
         for profile in [FirmwareProfile.fz330, .fz3_110, .mzmax2025, .mz3_30] {
             let stock = FirmwareCatalog.tftGroups(for: profile).first?.assets.first
             XCTAssertEqual(stock?.sha256, FirmwareCatalog.mz3StockTft.sha256, profile.rawValue)
@@ -55,8 +60,73 @@ final class BundledTFTTests: XCTestCase {
                 XCTAssertEqual(output, original, asset.label)
             }
         }
+        #if THEME_STORE && !NTM_LOCAL
+        XCTAssertEqual(names.count, 14)
+        #else
         XCTAssertEqual(names.count, 12)
+        #endif
     }
+
+    func testMarket8KnownHashesAndShopOnlyPackaging() throws {
+        let cases: [(FirmwareAsset, String, Int, String)] = [
+            (FirmwareCatalog.mmax2TftMarket8_257, "MMAX2_110P_TFT_v2.5.17_M3_95C_ref_card_toggle_Market8_QEMU.bin",
+             4_034_344, "473c11c1a72d9a28f8d7a6a023ad559b02eed8c352b162dca37e7d5d7da84ec9"),
+            (FirmwareCatalog.mmax2TftMarket8_262, "MMAX2_110P_TFT_v2.6.2_card_toggle_Market8_QEMU.bin",
+             3_998_064, "f0291d489447f7ff115bef53527904b6b093d4ce4ce1b03c17230b61918da0bc")
+        ]
+        for (asset, name, size, hash) in cases {
+            XCTAssertEqual(asset.fileName, name)
+            XCTAssertEqual(asset.sha256, hash)
+            XCTAssertEqual(asset.size, size)
+            XCTAssertTrue(asset.thirdParty)
+            XCTAssertTrue(asset.label.contains("八槽主题上传"))
+            XCTAssertTrue(asset.label.contains("投屏小窗"))
+            XCTAssertEqual(try FirmwareCatalog.externalFirmwareLabel(sha256: hash, isTFT: true), asset.label)
+            XCTAssertThrowsError(try FirmwareCatalog.externalFirmwareLabel(sha256: hash, isTFT: false))
+            let url = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "Market8")
+            #if THEME_STORE && !NTM_LOCAL
+            XCTAssertNotNil(url)
+            XCTAssertEqual(sha256Hex(try FirmwareCatalog.load(asset)), hash)
+            #else
+            XCTAssertNil(url)
+            XCTAssertNil(FirmwareCatalog.readBundled(name))
+            XCTAssertThrowsError(try FirmwareCatalog.load(asset))
+            #endif
+        }
+    }
+
+    #if THEME_STORE && !NTM_LOCAL
+    func testMarket8RenamedFilesAndResumeCannotBeConfusedWithCardOnlyVariants() throws {
+        let cases: [(WriteKind, FirmwareAsset, FirmwareAsset)] = [
+            (.mmax2TftMarket8_257, FirmwareCatalog.mmax2TftMarket8_257, FirmwareCatalog.mmax2TftCardToggle),
+            (.mmax2TftMarket8_262, FirmwareCatalog.mmax2TftMarket8_262, FirmwareCatalog.mmax2TftCardToggle262)
+        ]
+        for (kind, asset, card) in cases {
+            XCTAssertTrue(kind.isTFT)
+            XCTAssertEqual(kind.bundledAsset(for: .mmax2)?.sha256, asset.sha256)
+            for profile in FirmwareProfile.allCases where profile != .mmax2 {
+                XCTAssertNil(kind.bundledAsset(for: profile))
+            }
+            let raw = try FirmwareCatalog.load(asset)
+            let file = try FirmwareCatalog.loadExternal(data: raw, name: card.fileName, isTFT: true)
+            XCTAssertEqual(file.knownLabel, asset.label)
+            XCTAssertEqual(file.isMMAX2Reference, kind == .mmax2TftMarket8_257)
+            XCTAssertEqual(file.isMMAX2Tft262, kind == .mmax2TftMarket8_262)
+            XCTAssertFalse(file.isMMAX2TftStock)
+            XCTAssertThrowsError(try FirmwareCatalog.loadExternal(data: raw, name: card.fileName, isTFT: false))
+            let original = try FirmwareCatalog.loadExternal(data: FirmwareCatalog.load(card), name: asset.fileName, isTFT: true)
+            XCTAssertEqual(original.knownLabel, card.label)
+            let record = FirmwareResume(kind: kind, profile: .mmax2, transport: .wifi, sha256: asset.sha256)
+            let restored = try JSONDecoder().decode(FirmwareResume.self, from: JSONEncoder().encode(record))
+            XCTAssertTrue(restored.matches(customDIS: nil, customTFT: nil))
+            let wrong = FirmwareResume(kind: kind, profile: .mmax2, transport: .wifi, sha256: card.sha256)
+            XCTAssertFalse(wrong.matches(customDIS: nil, customTFT: nil))
+            let manual = FirmwareResume(kind: .customTFT, profile: .mmax2, transport: .wifi, sha256: asset.sha256)
+            XCTAssertTrue(manual.matches(customDIS: nil, customTFT: file))
+            XCTAssertFalse(manual.matches(customDIS: nil, customTFT: original))
+        }
+    }
+    #endif
 
     func testMMAX2StockTFT262RecognizedByContentsAndRestrictedToTFT() throws {
         let asset = try XCTUnwrap(FirmwareCatalog.tft(for: .mmax2))

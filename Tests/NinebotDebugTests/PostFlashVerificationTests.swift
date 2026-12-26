@@ -55,6 +55,16 @@ final class PostFlashVerificationTests: XCTestCase {
         }
     }
 
+    #if THEME_STORE && !NTM_LOCAL
+    func testMarket8BaseVersionAloneCannotVerifyReceiverInstallation() {
+        for kind: WriteKind in [.mmax2TftMarket8_257, .mmax2TftMarket8_262] {
+            let target = PostFlashTarget(kind: kind, profile: .mmax2)
+            let version = kind == .mmax2TftMarket8_257 ? 0x0257 : 0x0262
+            XCTAssertEqual(target.result(raw: version, probe: .tft).outcome, .unverified)
+        }
+    }
+    #endif
+
     func testReconnectCanBindOnlyOneNewGenerationOfOriginalVehicle() {
         let initial = VehicleSession(deviceID: UUID(), serial: "TEST", generation: UUID())
         var pending = PostFlashSession(original: initial)

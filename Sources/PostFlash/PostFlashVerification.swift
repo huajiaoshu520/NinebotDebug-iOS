@@ -53,6 +53,11 @@ struct PostFlashTarget {
             return
         }
         if isTFT {
+            // 同版本的八槽功能不能由原厂版本号证明，提示在仪表端核对。
+            guard !FirmwareCatalog.market8Assets.contains(where: { $0.sha256 == asset.sha256 }) else {
+                expected = nil
+                return
+            }
             switch asset.tftVersion {
             case "341": expected = 341
             case "342": expected = 342

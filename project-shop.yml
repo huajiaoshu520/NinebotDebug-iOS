@@ -12,7 +12,7 @@ settings:
     SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) THEME_STORE"
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "2.9.1"
-    CURRENT_PROJECT_VERSION: "131"
+    CURRENT_PROJECT_VERSION: "132"
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     SWIFT_STRICT_CONCURRENCY: minimal
 
@@ -27,6 +27,9 @@ targets:
     sources:
       - path: Sources
       - path: Resources/Market
+        type: folder
+        buildPhase: resources
+      - path: Resources/Market8
         type: folder
         buildPhase: resources
       - path: Resources/ThemePreview

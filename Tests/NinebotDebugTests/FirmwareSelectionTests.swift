@@ -252,6 +252,65 @@ final class FirmwareSelectionTests: XCTestCase {
     }
 
     @MainActor
+    func testMarket8ImportedHashRequiresAuthenticated1RDAAndMatchingProfile() async {
+        for asset in [FirmwareCatalog.mmax2TftMarket8_257, FirmwareCatalog.mmax2TftMarket8_262] {
+            let file = CustomFirmware(name: "renamed.bin", data: Data(), sha256: asset.sha256,
+                                      knownLabel: asset.label, containerChecked: true)
+            for blocked in [vehicle("1RDA", authenticated: false), vehicle("1RDF"), vehicle("0WDA"), vehicle("ZZZZ")] {
+                blocked.selectFirmwareProfile(.mmax2)
+                blocked.customTFT = file
+                XCTAssertNotNil(blocked.writeRestriction(.customTFT))
+            }
+            let model = vehicle("1RDA")
+            model.customTFT = file
+            model.customDIS = file
+            XCTAssertNotNil(model.writeRestriction(.customDIS))
+            XCTAssertNil(model.writeRestriction(.customTFT))
+            model.profile = .mz3_30
+            XCTAssertNotNil(model.writeRestriction(.customTFT))
+        }
+    }
+
+    #if THEME_STORE && !NTM_LOCAL
+    @MainActor
+    func testMarket8ShopChecksBundledAndRenamedBeforeUpgrade() async throws {
+        for kind: WriteKind in [.mmax2TftMarket8_257, .mmax2TftMarket8_262] {
+            let asset = try XCTUnwrap(kind.bundledAsset(for: .mmax2))
+            let file = try FirmwareCatalog.loadExternal(data: FirmwareCatalog.load(asset), name: "renamed.bin", isTFT: true)
+            for blocked in [vehicle("1RDA", authenticated: false), vehicle("1RDF"), vehicle("ZZZZ")] {
+                blocked.selectFirmwareProfile(.mmax2)
+                XCTAssertNotNil(blocked.writeRestriction(kind))
+            }
+            let eligible = vehicle("1RDA")
+            for state in ["校验中…", "SHA-256 校验失败"] {
+                eligible.checks[asset.fileName] = state
+                XCTAssertNotNil(eligible.writeRestriction(kind))
+                XCTAssertNil(eligible.writeRestriction(.tftStock))
+            }
+            for action in [kind, .customTFT] {
+                let model = vehicle("1RDA")
+                model.customTFT = file
+                model.checks[asset.fileName] = "OK"
+                XCTAssertNil(model.writeRestriction(action))
+                model.requestWrite(action, transport: .wifi)
+                let prompt = try await waitForHotspotPrompt(model)
+                let reference = kind == .mmax2TftMarket8_257
+                for warning in ["八槽", "QEMU", "1RDA", "Wi-Fi", reference ? "2.5.17" : "2.6.2"] {
+                    XCTAssertTrue(prompt.message.contains(warning), prompt.message)
+                }
+                XCTAssertEqual(prompt.message.contains("M3 95C"), reference)
+                XCTAssertFalse(model.writingFirmware)
+                model.profile = .mz3_30
+                XCTAssertNotNil(model.writeRestriction(action))
+                prompt.onConfirm()
+                try await waitUntilIdle(model)
+                XCTAssertTrue(model.stage.contains("未发送固件"))
+            }
+        }
+    }
+    #endif
+
+    @MainActor
     func testMzMixThemesRequireAuthenticated0WDAForBundledAndRenamedFiles() async throws {
         let eligible = vehicle("0WDA")
         let other = vehicle("1RDA")

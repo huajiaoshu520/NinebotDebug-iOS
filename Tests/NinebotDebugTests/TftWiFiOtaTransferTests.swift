@@ -933,6 +933,15 @@ extension TftWiFiOtaTransferTests {
                                 writes: 31_003, tail: 80)
     }
 
+    #if THEME_STORE && !NTM_LOCAL
+    func testMarket8TFTsSendAllOriginalBytesIncludingPartialFinalPackets() async throws {
+        try await checkMMAX2BIN(.mmax2TftMarket8_257, asset: FirmwareCatalog.mmax2TftMarket8_257,
+                                writes: 31_519, tail: 40)
+        try await checkMMAX2BIN(.mmax2TftMarket8_262, asset: FirmwareCatalog.mmax2TftMarket8_262,
+                                writes: 31_235, tail: 112)
+    }
+    #endif
+
     private func checkMMAX2BIN(_ kind: WriteKind, asset: FirmwareAsset, writes: Int, tail: Int) async throws {
         let raw = try XCTUnwrap(FirmwareCatalog.readBundled(asset.fileName))
         let firmware = try kind.loadData(profile: .mmax2, customDIS: nil, customTFT: nil)
@@ -942,7 +951,7 @@ extension TftWiFiOtaTransferTests {
             XCTFail("传输应止于校验请求")
         } catch OriginalBINReceiver.End.atVerify {}
         XCTAssertEqual(receiver.writes, writes)
-        XCTAssertEqual(receiver.acks, 243)
+        XCTAssertEqual(receiver.acks, (writes + 127) / 128)
         XCTAssertEqual(receiver.tail, tail)
         XCTAssertEqual(receiver.received, raw)
         XCTAssertEqual(sha256Hex(receiver.received), asset.sha256)

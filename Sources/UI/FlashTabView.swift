@@ -555,7 +555,10 @@ struct FlashTabView: View {
                     } else if model.profile == .mmax2 {
                         Text(FirmwareCatalog.mmax2TftStockNote)
                         Text(FirmwareCatalog.mmax2TftCardToggle262Note)
-                        Text("两份 v2.5.17 参考包基于 M3 95C TFT，显示已在 QEMU 验证，MMAX2 110P 实车兼容性待验证。仅限已认证的 1RDA 车辆写入。")
+                        #if THEME_STORE && !NTM_LOCAL
+                        Text("只有标注「八槽主题上传」的测试版支持接收主题，投屏小窗默认开启。两版仅在 QEMU 验证，未验证实车兼容性。")
+                        #endif
+                        Text("v2.5.17 参考包基于 M3 95C TFT，显示已在 QEMU 验证，MMAX2 110P 实车兼容性待验证。仅限已认证的 1RDA 车辆写入。")
                     } else if model.profile == .mzmix2024 {
                         Text(FirmwareCatalog.mzMixThemeWarning)
                     } else if !model.profile.hasTFT {
@@ -650,6 +653,12 @@ struct FlashTabView: View {
             firmwareButton(.mmax2TftCardToggle, asset.label, nil, symbol: "pip")
         case .mmax2TftCardToggle262:
             firmwareButton(.mmax2TftCardToggle262, asset.label, "第三方修改版 · 仅在 QEMU 验证", symbol: "pip")
+        #if THEME_STORE && !NTM_LOCAL
+        case .mmax2TftMarket8_257, .mmax2TftMarket8_262:
+            if let kind {
+                firmwareButton(kind, asset.label, "第三方 · 仅在 QEMU 验证，未实车验证", symbol: "square.stack.3d.up")
+            }
+        #endif
         case .mzMixPowerPanel:
             firmwareButton(.mzMixPowerPanel, "写入 TFT 实用版 v19.4", "TFT v341 · 需配套 DIS v14 TFT R4",
                            symbol: "gauge.with.dots.needle.33percent")

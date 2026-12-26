@@ -1008,6 +1008,11 @@ final class AppModel: ObservableObject {
         return true
     }
 
+    private var mmax2Market8Restriction: String? {
+        guard connectedModelCode == "1RDA" else { return "八槽主题上传固件仅限 1RDA 的 MMAX2 110P。" }
+        return profile == .mmax2 ? nil : "请先选择 MMAX2 110P 固件方案。"
+    }
+
     private var mmax2Tft262Restriction: String? {
         guard connectedModelCode == "1RDA" else { return "TFT v2.6.2 固件仅限 1RDA 的 MMAX2 110P。" }
         return profile == .mmax2 ? nil : "请先选择 MMAX2 110P 固件方案。"
@@ -1041,6 +1046,10 @@ final class AppModel: ObservableObject {
                 guard kind.isTFT else { return "所选文件为 TFT 主题，不能写入 DIS。" }
                 return canUseMzMixControls ? nil : "该主题仅限 MZMIX2024（0WDA）。"
             }
+            if file.market8Asset != nil {
+                guard kind.isTFT else { return "八槽主题上传固件不能写入 DIS。" }
+                return mmax2Market8Restriction
+            }
             if file.isMMAX2Tft262 {
                 guard kind.isTFT else { return "TFT v2.6.2 固件不能写入 DIS。" }
                 return mmax2Tft262Restriction
@@ -1062,6 +1071,10 @@ final class AppModel: ObservableObject {
             return "F2z 110 Max 请选择 DIS v2401 方案。"
         }
         switch kind {
+        #if THEME_STORE && !NTM_LOCAL
+        case .mmax2TftMarket8_257, .mmax2TftMarket8_262:
+            return mmax2Market8Restriction
+        #endif
         case .tftStock where profile == .mmax2, .mmax2TftCardToggle262:
             return mmax2Tft262Restriction
         case .mmax2TftReference, .mmax2TftCardToggle:
@@ -2102,12 +2115,19 @@ enum WriteKind: String, Codable, CaseIterable {
     case mmax2TftReference
     case mmax2TftCardToggle
     case mmax2TftCardToggle262
+    #if THEME_STORE && !NTM_LOCAL
+    case mmax2TftMarket8_257
+    case mmax2TftMarket8_262
+    #endif
     case tftStock
     case customDIS
     case customTFT
 
     var isTFT: Bool {
         switch self {
+        #if THEME_STORE && !NTM_LOCAL
+        case .mmax2TftMarket8_257, .mmax2TftMarket8_262: return true
+        #endif
         case .tftStock, .mz3TftEgg, .mzMixPowerPanel, .tftEva01, .tftEva02, .tftChiren,
              .mmax2TftReference, .mmax2TftCardToggle, .mmax2TftCardToggle262, .customTFT: return true
         default: return false
@@ -2135,6 +2155,10 @@ enum WriteKind: String, Codable, CaseIterable {
         case .mmax2TftReference: return FirmwareCatalog.mmax2TftReference.label
         case .mmax2TftCardToggle: return FirmwareCatalog.mmax2TftCardToggle.label
         case .mmax2TftCardToggle262: return FirmwareCatalog.mmax2TftCardToggle262.label
+        #if THEME_STORE && !NTM_LOCAL
+        case .mmax2TftMarket8_257: return FirmwareCatalog.mmax2TftMarket8_257.label
+        case .mmax2TftMarket8_262: return FirmwareCatalog.mmax2TftMarket8_262.label
+        #endif
         case .tftStock: return "TFT 原厂"
         case .customDIS: return "自定义 DIS 固件"
         case .customTFT: return "自定义 TFT 固件"
@@ -2184,6 +2208,15 @@ enum WriteKind: String, Codable, CaseIterable {
             let asset = FirmwareCatalog.mz3TftEgg
             return Description(title: asset.label,
                                message: "\(asset.fileName)\n将写入 MZ3 30 的 TFT 板（0x23）。仪表菜单开关需配套 DIS。")
+        #if THEME_STORE && !NTM_LOCAL
+        case .mmax2TftMarket8_257, .mmax2TftMarket8_262:
+            guard let asset = bundledAsset(for: profile) else {
+                return Description(title: logTitle, message: "请先选择 MMAX2 110P 固件方案。")
+            }
+            return Description(title: asset.label,
+                               message: "\(asset.fileName)\n\(asset.size) 字节\n\n将写入 TFT 板（0x23）。"
+                                    + FirmwareCatalog.market8Note(for: asset))
+        #endif
         case .mmax2TftCardToggle262:
             let asset = FirmwareCatalog.mmax2TftCardToggle262
             return Description(title: asset.label,
@@ -2254,7 +2287,9 @@ enum WriteKind: String, Codable, CaseIterable {
             }
             let recognition = file.knownLabel.map { "\n已识别：\($0)" } ?? ""
             var source = file.isMMAX2Reference ? "\n参考包基于 M3 95C，MMAX2 110P 实车兼容性待验证。" : ""
-            if file.isMMAX2TftStock {
+            if let asset = file.market8Asset {
+                source = "\n" + FirmwareCatalog.market8Note(for: asset)
+            } else if file.isMMAX2TftStock {
                 source += "\n" + FirmwareCatalog.mmax2TftStockNote
             } else if file.isMMAX2TftCardToggle262 {
                 source += "\n" + FirmwareCatalog.mmax2TftCardToggle262Note
@@ -2282,6 +2317,10 @@ enum WriteKind: String, Codable, CaseIterable {
         case .nzmixPurpleStrobe: return profile == .nzmix ? FirmwareCatalog.nzmixPurpleStrobe : nil
         case .mz3SpeedToggleFirmware: return profile == .mz3_30 ? FirmwareCatalog.mz3SpeedToggle : nil
         case .mz3TftEgg: return profile == .mz3_30 ? FirmwareCatalog.mz3TftEgg : nil
+        #if THEME_STORE && !NTM_LOCAL
+        case .mmax2TftMarket8_257: return profile == .mmax2 ? FirmwareCatalog.mmax2TftMarket8_257 : nil
+        case .mmax2TftMarket8_262: return profile == .mmax2 ? FirmwareCatalog.mmax2TftMarket8_262 : nil
+        #endif
         case .mmax2TftCardToggle262: return profile == .mmax2 ? FirmwareCatalog.mmax2TftCardToggle262 : nil
         case .mmax2TftReference: return profile == .mmax2 ? FirmwareCatalog.mmax2TftReference : nil
         case .mmax2TftCardToggle: return profile == .mmax2 ? FirmwareCatalog.mmax2TftCardToggle : nil
