@@ -925,17 +925,26 @@ private final class OriginalBINReceiver: TftTcpConnection {
 
 extension TftWiFiOtaTransferTests {
     func testMMAX2StockTFT262EveryPacketMatchesOriginalBIN() async throws {
-        let raw = try XCTUnwrap(FirmwareCatalog.readBundled(FirmwareCatalog.mmax2TftStock.fileName))
-        let firmware = try WriteKind.tftStock.loadData(profile: .mmax2, customDIS: nil, customTFT: nil)
+        try await checkMMAX2BIN(.tftStock, asset: FirmwareCatalog.mmax2TftStock, writes: 31_024, tail: 56)
+    }
+
+    func testMMAX2CardToggle262EveryPacketMatchesOriginalBIN() async throws {
+        try await checkMMAX2BIN(.mmax2TftCardToggle262, asset: FirmwareCatalog.mmax2TftCardToggle262,
+                                writes: 31_003, tail: 80)
+    }
+
+    private func checkMMAX2BIN(_ kind: WriteKind, asset: FirmwareAsset, writes: Int, tail: Int) async throws {
+        let raw = try XCTUnwrap(FirmwareCatalog.readBundled(asset.fileName))
+        let firmware = try kind.loadData(profile: .mmax2, customDIS: nil, customTFT: nil)
         let receiver = OriginalBINReceiver(raw)
         do {
             try await TftWiFiOTAClient.transfer(firmware: firmware, connection: receiver)
             XCTFail("传输应止于校验请求")
         } catch OriginalBINReceiver.End.atVerify {}
-        XCTAssertEqual(receiver.writes, 31_024)
+        XCTAssertEqual(receiver.writes, writes)
         XCTAssertEqual(receiver.acks, 243)
-        XCTAssertEqual(receiver.tail, 56)
+        XCTAssertEqual(receiver.tail, tail)
         XCTAssertEqual(receiver.received, raw)
-        XCTAssertEqual(sha256Hex(receiver.received), FirmwareCatalog.mmax2TftStock.sha256)
+        XCTAssertEqual(sha256Hex(receiver.received), asset.sha256)
     }
 }

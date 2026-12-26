@@ -211,6 +211,47 @@ final class FirmwareSelectionTests: XCTestCase {
     }
 
     @MainActor
+    func testMMAX2CardToggle262ChecksBothImportPathsAndWarnsBeforeWriting() async throws {
+        let asset = FirmwareCatalog.mmax2TftCardToggle262
+        let file = try FirmwareCatalog.loadExternal(data: FirmwareCatalog.load(asset), name: "renamed.bin", isTFT: true)
+        for blocked in [vehicle("1RDA", authenticated: false), vehicle("1RDF"), vehicle("2PDA"),
+                        vehicle("0WDA"), vehicle("ZZZZ")] {
+            blocked.selectFirmwareProfile(.mmax2)
+            blocked.customTFT = file
+            XCTAssertNotNil(blocked.writeRestriction(.mmax2TftCardToggle262))
+            XCTAssertNotNil(blocked.writeRestriction(.customTFT))
+        }
+        let eligible = vehicle("1RDA")
+        for state in ["校验中…", "SHA-256 校验失败"] {
+            eligible.checks[asset.fileName] = state
+            XCTAssertNotNil(eligible.writeRestriction(.mmax2TftCardToggle262))
+            XCTAssertNil(eligible.writeRestriction(.tftStock))
+        }
+        eligible.checks[asset.fileName] = "OK"
+        XCTAssertNil(eligible.writeRestriction(.mmax2TftCardToggle262))
+
+        for kind: WriteKind in [.mmax2TftCardToggle262, .customTFT] {
+            let model = vehicle("1RDA")
+            model.customTFT = file
+            model.customDIS = file
+            XCTAssertNotNil(model.writeRestriction(.customDIS))
+            XCTAssertNil(model.writeRestriction(kind))
+            model.requestWrite(kind, transport: .wifi)
+            let prompt = try await waitForHotspotPrompt(model)
+            for warning in ["QEMU", "实车刷写待验证", "1RDA", "投屏小窗开关", "v2.6.2", "Wi-Fi"] {
+                XCTAssertTrue(prompt.message.contains(warning), prompt.message)
+            }
+            XCTAssertFalse(prompt.message.contains("M3 95C"))
+            XCTAssertFalse(model.writingFirmware)
+            model.profile = .mz3_30
+            XCTAssertNotNil(model.writeRestriction(kind))
+            prompt.onConfirm()
+            try await waitUntilIdle(model)
+            XCTAssertTrue(model.stage.contains("未发送固件"))
+        }
+    }
+
+    @MainActor
     func testMzMixThemesRequireAuthenticated0WDAForBundledAndRenamedFiles() async throws {
         let eligible = vehicle("0WDA")
         let other = vehicle("1RDA")

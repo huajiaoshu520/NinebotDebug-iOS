@@ -383,16 +383,19 @@ struct RootView: View {
         }
     }
 
-    private var firmwareRows: [FirmwareAsset] {
-        FirmwareCatalog.assets(for: model.profile)
-    }
-
-    private func checkPresentation(_ asset: FirmwareAsset) -> (icon: String, label: String, color: Color) {
-        switch model.checks[asset.fileName] {
-        case nil: return ("clock", "待校验", .secondary)
-        case "校验中…": return ("clock", "校验中…", .secondary)
-        case "OK": return ("checkmark.circle.fill", "已校验", .green)
-        default: return ("exclamationmark.circle.fill", "校验失败", .red)
+    private func firmwareCheckRow(_ asset: FirmwareAsset) -> some View {
+        let check = FirmwareCheckStatus(model.checks[asset.fileName]).presentation
+        let label = asset.fileName == FirmwareCatalog.mz3StockTft.fileName
+            ? FirmwareCatalog.tftLabel(for: model.profile) ?? asset.label
+            : asset.label
+        return HStack(spacing: 10) {
+            Image(systemName: check.icon)
+                .foregroundStyle(check.color)
+            Text(label).font(.subheadline)
+            Spacer()
+            Text(asset.storage == .verificationOnly && check.label == "已校验" ? "哈希已校验" : check.label)
+                .font(.caption)
+                .foregroundStyle(check.color)
         }
     }
 
@@ -437,19 +440,13 @@ struct RootView: View {
                     .foregroundStyle(.orange)
             }
 
-            ForEach(firmwareRows, id: \.fileName) { asset in
-                let check = checkPresentation(asset)
-                let label = asset.fileName == FirmwareCatalog.mz3StockTft.fileName
-                    ? FirmwareCatalog.tftLabel(for: model.profile) ?? asset.label
-                    : asset.label
-                HStack(spacing: 10) {
-                    Image(systemName: check.icon)
-                        .foregroundStyle(check.color)
-                    Text(label).font(.subheadline)
-                    Spacer()
-                    Text(asset.storage == .verificationOnly && check.label == "已校验" ? "哈希已校验" : check.label)
-                        .font(.caption)
-                        .foregroundStyle(check.color)
+            ForEach(FirmwareCatalog.assets(for: model.profile).filter { $0.storage != .encryptedTFT },
+                    id: \.fileName) { asset in
+                firmwareCheckRow(asset)
+            }
+            if !model.authenticated {
+                TFTVersionRows(model: model) { asset in
+                    firmwareCheckRow(asset)
                 }
             }
             Button {
@@ -611,7 +608,7 @@ struct RootView: View {
                         if let label = firmware?.knownLabel {
                             Text("已识别：\(label)").font(.caption).foregroundStyle(.secondary)
                         }
-                        if firmware?.isMMAX2TftStock == true, model.authenticated,
+                        if firmware?.isMMAX2Tft262 == true, model.authenticated,
                            let reason = model.writeRestriction(.customTFT) {
                             Text(reason).font(.caption).foregroundStyle(.orange)
                         }
@@ -683,6 +680,40 @@ struct RootView: View {
             .id(model.vehicleSession)
     }
 
+    @ViewBuilder
+    private func tftAction(for asset: FirmwareAsset) -> some View {
+        let kind = WriteKind.allCases.first {
+            $0.isTFT && $0.bundledAsset(for: model.profile)?.fileName == asset.fileName
+        }
+        switch kind {
+        case .tftStock:
+            firmwareButton(.tftStock, model.profile == .f2z110 ? "写入临时 TFT 固件" : "恢复 TFT 原厂",
+                           tftFirmwareSubtitle, symbol: "rectangle.on.rectangle")
+        case .mmax2TftReference:
+            firmwareButton(.mmax2TftReference, asset.label, nil, symbol: "rectangle.on.rectangle")
+        case .mmax2TftCardToggle:
+            firmwareButton(.mmax2TftCardToggle, asset.label, nil, symbol: "pip")
+        case .mmax2TftCardToggle262:
+            firmwareButton(.mmax2TftCardToggle262, asset.label, "第三方修改版 · 仅在 QEMU 验证", symbol: "pip")
+        case .mzMixPowerPanel:
+            firmwareButton(.mzMixPowerPanel, "写入 TFT 实用版 v19.4", "TFT v341 · 需配套 DIS v14 TFT R4",
+                           symbol: "gauge.with.dots.needle.33percent")
+        case .tftEva01:
+            firmwareButton(.tftEva01, "写入 TFT 初号机 · 二级菜单 18",
+                           "v341 · EVA01 · NOS · 第三方主题", symbol: "paintbrush.pointed.fill")
+        case .tftEva02:
+            firmwareButton(.tftEva02, "写入 TFT 明日香 R4（含菜单）",
+                           "v341 · EVA02 · NOS50 · 200ms · 第三方主题", symbol: "paintbrush.fill")
+        case .tftChiren:
+            firmwareButton(.tftChiren, "写入 TFT 赤刃（含菜单）",
+                           "v341 · Chiren · NOS50 · 200ms · 第三方主题", symbol: "flame.fill")
+        case .mz3TftEgg:
+            firmwareButton(.mz3TftEgg, "写入 TFT 彩蛋版 v607", asset.fileName, symbol: "sparkles")
+        default:
+            firmwareCheckRow(asset)
+        }
+    }
+
     private var tftRows: some View {
         Group {
             Text("TFT · 板 0x23").font(.subheadline.weight(.semibold))
@@ -703,26 +734,8 @@ struct RootView: View {
                 .disabled(!canUseVehicleControls)
             }
 
-            if model.profile.hasTFT {
-                firmwareButton(.tftStock, model.profile == .f2z110 ? "写入临时 TFT 固件" : "恢复 TFT 原厂",
-                               tftFirmwareSubtitle,
-                               symbol: "rectangle.on.rectangle")
-            }
-
-            if model.profile == .mmax2 {
-                firmwareButton(.mmax2TftReference, FirmwareCatalog.mmax2TftReference.label, nil, symbol: "rectangle.on.rectangle")
-
-                firmwareButton(.mmax2TftCardToggle, FirmwareCatalog.mmax2TftCardToggle.label, nil, symbol: "pip")
-            }
-
-            if model.profile == .mzmix2024 {
-                firmwareButton(.mzMixPowerPanel, "写入 TFT 实用版 v19.4", "TFT v341 · 需配套 DIS v14 TFT R4", symbol: "gauge.with.dots.needle.33percent")
-                firmwareButton(.tftEva01, "写入 TFT 初号机 · 二级菜单 18",
-                               "v341 · EVA01 · NOS · 第三方主题", symbol: "paintbrush.pointed.fill")
-                firmwareButton(.tftEva02, "写入 TFT 明日香 R4（含菜单）",
-                               "v341 · EVA02 · NOS50 · 200ms · 第三方主题", symbol: "paintbrush.fill")
-                firmwareButton(.tftChiren, "写入 TFT 赤刃（含菜单）",
-                               "v341 · Chiren · NOS50 · 200ms · 第三方主题", symbol: "flame.fill")
+            TFTVersionRows(model: model) { asset in
+                tftAction(for: asset)
             }
 
             firmwareImportButton(for: .tft)
@@ -739,7 +752,7 @@ struct RootView: View {
                 if model.profile == .f2z110max {
                     Text("F2z 110 Max 的内置固件只有 DIS v2401。可选择自定义 TFT 文件。")
                 } else if model.profile == .mmax2 {
-                    Text(FirmwareCatalog.mmax2TftStockNote)
+                    Text("v2.6.2 原厂为九号 OTA 原包，小窗开关版为第三方修改版。仅限已认证的 MMAX2 110P（1RDA）。请先核对彩屏硬件和固件版本，实车刷写待验证。")
                     Text("两份 v2.5.17 参考包基于 M3 95C TFT，显示已在 QEMU 验证，MMAX2 110P 实车兼容性待验证。仅限已认证的 1RDA 车辆写入。")
                 } else if model.profile == .mzmix2024 {
                     Text(FirmwareCatalog.mzMixThemeWarning)
@@ -1097,7 +1110,6 @@ struct RootView: View {
             firmwareButton(.mz3SpeedToggleFirmware, "写入可控速度显示 DIS", FirmwareCatalog.mz3SpeedToggle.fileName,
                            symbol: "arrow.down.doc")
 
-            firmwareButton(.mz3TftEgg, "写入 TFT 彩蛋版 v607", FirmwareCatalog.mz3TftEgg.fileName, symbol: "sparkles")
             if !model.canUseMz3Display {
                 Text("连接并认证匹配的 MZ3 30 后才能操作。")
             }
@@ -1280,6 +1292,80 @@ struct RootView: View {
                 model.appendLog("[FW] \(target.rawValue) \(message)")
             }
         }
+    }
+}
+
+private enum FirmwareCheckStatus: Int {
+    case verified, pending, checking, failed
+
+    init(_ result: String?) {
+        switch result {
+        case "OK": self = .verified
+        case nil: self = .pending
+        case "校验中…": self = .checking
+        default: self = .failed
+        }
+    }
+
+    var presentation: (icon: String, label: String, color: Color) {
+        switch self {
+        case .verified: return ("checkmark.circle.fill", "已校验", .green)
+        case .pending: return ("clock", "待校验", .secondary)
+        case .checking: return ("clock", "校验中…", .secondary)
+        case .failed: return ("exclamationmark.circle.fill", "校验失败", .red)
+        }
+    }
+}
+
+/// The header only changes disclosure state. Write actions live in the expanded rows.
+private struct TFTVersionRows<Content: View>: View {
+    @ObservedObject var model: AppModel
+    @ViewBuilder let row: (FirmwareAsset) -> Content
+    @State private var expandedVersion: String?
+
+    var body: some View {
+        ForEach(FirmwareCatalog.tftGroups(for: model.profile)) { group in
+            let expanded = expandedVersion == group.version
+            Button {
+                expandedVersion = expanded ? nil : group.version
+            } label: {
+                header(for: group, expanded: expanded)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("tft.version.\(group.version)")
+            .accessibilityValue(expanded ? "已展开" : "已收起")
+
+            if expanded {
+                ForEach(group.assets, id: \.fileName) { asset in
+                    row(asset).padding(.leading, 12)
+                }
+            }
+        }
+        .onChange(of: model.profile) { _ in expandedVersion = nil }
+        .onChange(of: model.vehicleSession) { _ in expandedVersion = nil }
+    }
+
+    private func header(for group: TFTVersionGroup, expanded: Bool) -> some View {
+        // A failed check must stay visible even when other files pass.
+        let result = group.assets.map { FirmwareCheckStatus(model.checks[$0.fileName]) }
+            .max { $0.rawValue < $1.rawValue } ?? .pending
+        let check = result.presentation
+        return HStack(spacing: 10) {
+            Image(systemName: check.icon).foregroundStyle(check.color)
+                .accessibilityHidden(true)
+            Text(group.version.isEmpty ? "其他 TFT 固件" : "TFT v\(group.version)")
+                .font(.subheadline.weight(.semibold))
+            Spacer(minLength: 0)
+            Text("\(group.assets.count) 项 · \(check.label)")
+                .font(.caption)
+                .foregroundStyle(check.color)
+            Image(systemName: expanded ? "arrowtriangle.up.fill" : "arrowtriangle.down.fill")
+                .font(.caption2)
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
+        }
+        .frame(minHeight: 32)
+        .contentShape(Rectangle())
     }
 }
 

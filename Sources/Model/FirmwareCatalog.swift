@@ -108,6 +108,12 @@ struct CustomFirmware {
         sha256 == FirmwareCatalog.mmax2TftStock.sha256
     }
 
+    var isMMAX2TftCardToggle262: Bool {
+        sha256 == FirmwareCatalog.mmax2TftCardToggle262.sha256
+    }
+
+    var isMMAX2Tft262: Bool { isMMAX2TftStock || isMMAX2TftCardToggle262 }
+
     var isMMAX2Reference: Bool {
         sha256 == FirmwareCatalog.mmax2TftReference.sha256 || sha256 == FirmwareCatalog.mmax2TftCardToggle.sha256
     }
@@ -127,6 +133,8 @@ struct FirmwareAsset {
     let size: Int
     let label: String
     let thirdParty: Bool
+    // The instrument's base version, independent of a theme's own revision.
+    var tftVersion: String? = nil
 
     var bundledFileName: String {
         switch storage {
@@ -139,8 +147,14 @@ struct FirmwareAsset {
 
     func labeled(_ label: String) -> FirmwareAsset {
         FirmwareAsset(fileName: fileName, sha256: sha256, storage: storage,
-                      size: size, label: label, thirdParty: thirdParty)
+                      size: size, label: label, thirdParty: thirdParty, tftVersion: tftVersion)
     }
+}
+
+struct TFTVersionGroup: Identifiable {
+    let version: String
+    let assets: [FirmwareAsset]
+    var id: String { version }
 }
 
 enum FirmwareCatalog {
@@ -253,28 +267,32 @@ enum FirmwareCatalog {
         fileName: "TFT_Z019CYX25E8C8297_v341_practical_v19_4_blueEncrypt.bin",
         sha256: "3fe2124b494fe8e9a001c9b6fc512995f04c1e97057f73c4704e0db46cd1bed0",
         storage: .encryptedTFT,
-        size: 1_812_784, label: "TFT v341 实用版 v19.4（配套 DIS v14 TFT R4）", thirdParty: false
+        size: 1_812_784, label: "TFT v341 实用版 v19.4（配套 DIS v14 TFT R4）", thirdParty: false,
+        tftVersion: "341"
     )
 
     static let mzMixTftEva01 = FirmwareAsset(
         fileName: "TFT_MZMIX24_v341_Unit02_EVA01_Menu18_NOS_blueEncrypt.bin",
         sha256: "f533358101a5267ece968f1ad98ca692d1dcfdbcbb4fed964178d04970eaba73",
         storage: .encryptedTFT,
-        size: 1_804_592, label: "TFT 初号机 · 二级菜单 18（第三方用户上传）", thirdParty: true
+        size: 1_804_592, label: "TFT 初号机 · 二级菜单 18（第三方用户上传）", thirdParty: true,
+        tftVersion: "341"
     )
 
     static let mzMixTftEva02 = FirmwareAsset(
         fileName: "TFT_MZMIX24_v341_Unit02_EVA02_R4_NOS50_BLE_200ms_blueEncrypt.bin",
         sha256: "40262ea012c9e420b7fd2ade86d8d2bcfa96ec28655f7a883ab11e6152a513d1",
         storage: .encryptedTFT,
-        size: 1_813_736, label: "TFT 明日香 R4（含菜单，第三方用户上传）", thirdParty: true
+        size: 1_813_736, label: "TFT 明日香 R4（含菜单，第三方用户上传）", thirdParty: true,
+        tftVersion: "341"
     )
 
     static let mzMixTftChiren = FirmwareAsset(
         fileName: "TFT_MZMIX24_v341_Unit02_EVA02_R4_NOS50_BLE_200ms_Chiren_blueEncrypt.bin",
         sha256: "f261703b9b1049f93e38f4b1e896b4f7c94a819958dea03bf25c6ad277ddddc6",
         storage: .encryptedTFT,
-        size: 1_813_736, label: "TFT 赤刃（含菜单，第三方用户上传）", thirdParty: true
+        size: 1_813_736, label: "TFT 赤刃（含菜单，第三方用户上传）", thirdParty: true,
+        tftVersion: "341"
     )
 
     static let mzMixThemes = [mzMixTftEva01, mzMixTftEva02, mzMixTftChiren]
@@ -437,7 +455,8 @@ enum FirmwareCatalog {
         fileName: "F2Z_110MAX_TFT_v342.bin",
         sha256: "65973f1858607d63f0a0f2e98580fcb1f835e1afc5280c5bcfcae788775acfc1",
         storage: .encryptedTFT,
-        size: 1_791_552, label: "F2z 110 TFT v342（临时固件）", thirdParty: false
+        size: 1_791_552, label: "F2z 110 TFT v342（临时固件）", thirdParty: false,
+        tftVersion: "342"
     )
 
     // MARK: TFT
@@ -446,7 +465,8 @@ enum FirmwareCatalog {
         fileName: "TFT_Z019CYX25E8C8297_v341_blueEncrypt.bin",
         sha256: "6610f143cc2c11b0ede7815db923e775f0751aea42653995b7eb063c02583bfa",
         storage: .encryptedTFT,
-        size: 1_791_280, label: "TFT 原厂 Z019CYX25E8C8297 v341", thirdParty: false
+        size: 1_791_280, label: "TFT 原厂 Z019CYX25E8C8297 v341", thirdParty: false,
+        tftVersion: "341"
     )
 
     // 九号 OTA 原始 0262.bin。车型来自提供该包的 1RDA 车主，尚未实车验证。
@@ -454,22 +474,34 @@ enum FirmwareCatalog {
         fileName: "MMAX2_110P_TFT_v2.6.2_stock.bin",
         sha256: "3074f01c5d607b38305743d21bbd27cdf8d16e4d82ef3803379cc81f0d1107fc",
         storage: .encryptedTFT,
-        size: 3_971_000, label: "MMAX2 110P · TFT v2.6.2 · 原厂", thirdParty: false
+        size: 3_971_000, label: "MMAX2 110P · TFT v2.6.2 · 原厂", thirdParty: false,
+        tftVersion: "2.6.2"
     )
     static let mmax2TftStockNote = "九号 OTA 原包，仅限 MMAX2 110P（1RDA）。请先核对彩屏硬件和固件版本，实车刷写待验证。"
+
+    static let mmax2TftCardToggle262 = FirmwareAsset(
+        fileName: "MMAX2_110P_TFT_v2.6.2_card_toggle.bin",
+        sha256: "7a0f2a6cf3da34f9747c24ed740c34a97bac3d64495b4a5f94b9548acf3ab3ea",
+        storage: .encryptedTFT,
+        size: 3_968_336, label: "MMAX2 110P · TFT v2.6.2 · 投屏小窗开关（默认开启）", thirdParty: true,
+        tftVersion: "2.6.2"
+    )
+    static let mmax2TftCardToggle262Note = "v2.6.2 投屏小窗开关为第三方修改版，仅限 MMAX2 110P（1RDA）。小窗默认开启，关闭后投屏时会隐藏车速、挡位和电量。仅在 QEMU 验证，实车刷写待验证。"
 
     static let mmax2TftReference = FirmwareAsset(
         fileName: "MMAX2_110P_TFT_v2.5.17_M3_95C_ref_stock.bin",
         sha256: "396e11b09dfaeb65e8ae8b43dce6bb09b0afa0bc03f083a3d3faeb25871bf6ff",
         storage: .encryptedTFT,
-        size: 4_006_600, label: "MMAX2 110P · TFT v2.5.17 · 原厂参考", thirdParty: true
+        size: 4_006_600, label: "MMAX2 110P · TFT v2.5.17 · 原厂参考", thirdParty: true,
+        tftVersion: "2.5.17"
     )
 
     static let mmax2TftCardToggle = FirmwareAsset(
         fileName: "MMAX2_110P_TFT_v2.5.17_M3_95C_ref_card_toggle.bin",
         sha256: "4f1e95c53e51aba3bdd9f46177e922f0855c27d4ad8784e552a9e183b0c8ec30",
         storage: .encryptedTFT,
-        size: 4_015_128, label: "MMAX2 110P · TFT v2.5.17 · 投屏小窗开关（默认开启）", thirdParty: true
+        size: 4_015_128, label: "MMAX2 110P · TFT v2.5.17 · 投屏小窗开关（默认开启）", thirdParty: true,
+        tftVersion: "2.5.17"
     )
 
     // MARK: - 选择
@@ -492,7 +524,8 @@ enum FirmwareCatalog {
         fileName: "MZ3_30_TFT_v607_stock.bin",
         sha256: "3b5a729d2f7977b278bd0588fa9f93934cd593255ccc00df68ff369f127c4034",
         storage: .encryptedTFT,
-        size: 4_019_008, label: "MZ3 30 TFT 原厂 v607（v2.5.15）", thirdParty: false
+        size: 4_019_008, label: "MZ3 30 TFT 原厂 v607（v2.5.15）", thirdParty: false,
+        tftVersion: "607"
     )
 
     static let mzmax2025Stock = mzmix25Stock.labeled("MZMAX2025 原厂 DIS v3.1.5（共用载荷）")
@@ -502,7 +535,8 @@ enum FirmwareCatalog {
         fileName: "MZ3_30_TFT_v607_egg.bin",
         sha256: "7f2810f16761186f21523a213d3c5a3bdf3430c1408f0dd57ff5a4ada0223d93",
         storage: .encryptedTFT,
-        size: 3_891_272, label: "MZ3 30 TFT 彩蛋版 v607", thirdParty: false
+        size: 3_891_272, label: "MZ3 30 TFT 彩蛋版 v607", thirdParty: false,
+        tftVersion: "607"
     )
 
     /// 配合 0xFE 开关：刷入后才能在仪表菜单里切换速度显示。
@@ -606,13 +640,24 @@ enum FirmwareCatalog {
         case .mz3_30:
             assets += [mz3SpeedToggle, mz3TftEgg]
         case .mmax2:
-            assets += [mmax2TftReference, mmax2TftCardToggle]
+            assets += [mmax2TftCardToggle262, mmax2TftReference, mmax2TftCardToggle]
         case .nzmix:
             assets.append(nzmixPurpleStrobe)
         default:
             break
         }
         return assets
+    }
+
+    static func tftGroups(for profile: FirmwareProfile) -> [TFTVersionGroup] {
+        let screens = assets(for: profile).filter { $0.storage == .encryptedTFT }
+        let grouped = Dictionary(grouping: screens) { asset in
+            // The shared v607 image is advertised as v2.5.15 on FZ330.
+            if profile == .fz330 && asset.fileName == mz3StockTft.fileName { return "2.5.15" }
+            return asset.tftVersion ?? ""
+        }
+        return grouped.map { TFTVersionGroup(version: $0.key, assets: $0.value) }
+            .sorted { $0.version.compare($1.version, options: .numeric) == .orderedDescending }
     }
 
     // MARK: - 读取与校验
@@ -821,8 +866,8 @@ enum FirmwareCatalog {
         if retiredTFTHashes.contains(sha256) {
             throw BLEError.message("该开机动画固件已被禁用")
         }
-        if !isTFT && sha256 == mmax2TftStock.sha256 {
-            throw BLEError.message("这是 MMAX2 110P 的 TFT v2.6.2 原厂包，请从自定义 TFT 入口选择。")
+        if !isTFT && (sha256 == mmax2TftStock.sha256 || sha256 == mmax2TftCardToggle262.sha256) {
+            throw BLEError.message("这是 MMAX2 110P 的 TFT v2.6.2 固件，请从自定义 TFT 入口选择。")
         }
         let assets = isTFT ? knownTFTAssets : knownDISAssets
         return assets.first { $0.sha256 == sha256 }?.label
@@ -830,7 +875,7 @@ enum FirmwareCatalog {
 
     private static let knownTFTAssets = [
         tftStock, f2zTft, mz3StockTft.labeled("TFT 原厂 v607（v2.5.15，共用载荷）"),
-        mz3TftEgg, mzMixPowerPanel, mmax2TftStock, mmax2TftReference, mmax2TftCardToggle,
+        mz3TftEgg, mzMixPowerPanel, mmax2TftStock, mmax2TftCardToggle262, mmax2TftReference, mmax2TftCardToggle,
     ] + mzMixThemes
 
     private static let knownDISAssets = [
