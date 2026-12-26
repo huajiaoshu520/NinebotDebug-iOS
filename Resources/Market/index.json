@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-25",
+  "themes": [
+    {
+      "id": "pure_minimal",
+      "name": "简约 · Pure Minimal",
+      "author": "Boos4721",
+      "description": "极简仪表主题：大数字车速、C/F 档位档案、主副色调自定义、日夜双色（跟随车辆）、mac 风格自动隐藏 Dock、行程能耗与双态来电页。",
+      "version": "20261221-759008",
+      "size": 759008,
+      "sha256": "7c0b752ea60c4418ece1fd033f88887f4925af4495a48aaecfd826fadc10ff54",
+      "crc32": "0x1025abc5",
+      "preview": "pure_minimal/preview.png",
+      "download": "pure_minimal/pure_minimal.ntm",
+      "firmware": "1.6.5",
+      "license": "MIT"
+    },
+    {
+      "id": "ktm_990",
+      "name": "ktm_990_v1.0.2",
+      "author": "douyin哈哈哈哈哈",
+      "description": "基于 ktm_track_big 改制的橙黑赛道仪表。大字车速，支持自动或手动切换黑白配色、ECF / EDS 档位显示、双轮胎压与 NOS 余量。默认功率条红闪，可选全屏红闪（4 Hz）。",
+      "version": "1.0.2",
+      "size": 893676,
+      "sha256": "1b1aeb5264a7b577b26c3eb83e65bc2314951cc9ce2d2b96b04d113001d189a8",
+      "crc32": "0xf2bd09d6",
+      "preview": "ktm_990/preview.png",
+      "download": "ktm_990/ktm_990.ntm",
+      "firmware": "1.6.1 / 1.6.2 / 1.6.3 / 1.6.4 / 1.6.5",
+      "license": "允许通过 MiOSFlasher 免费分发，仅限非商业学习、研究与交流。原素材权利归原作者。"
+    },
+    {
+      "id": "ranger",
+      "name": "Ranger · 墨色简约",
+      "author": "Jov3",
+      "description": "墨色简约风格仪表主题：纸墨配色、中央大数字车速与 PARKING 横幅、功率格下手绘公路与小车、电量/胎压/挡位/总里程；投屏导航时码表上方显示导航卡片，顶栏自绘车状态图标，含充电呼吸带、六个弹窗与来电横幅。",
+      "version": "1.2.5",
+      "size": 266552,
+      "sha256": "e4cb8a38edd17b37e7c6228410efbe0def220fa198f4e1ce34d596b5bd579ae5",
+      "crc32": "0x706bf4a4",
+      "preview": "ranger/preview.png",
+      "download": "ranger/ranger.ntm",
+      "firmware": "1.6.2 / 1.6.3 / 1.6.4 / 1.6.5",
+      "license": "MIT（字体烘焙自系统自带 Bahnschrift / 微软雅黑）"
+    }
+  ]
+}

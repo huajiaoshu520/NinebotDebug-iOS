@@ -1,0 +1,16 @@
+NOTICE
+
+This repository is maintained by Boos4721.
+
+- The original iOS implementation this project builds on was created by
+  Wwwht123 (https://github.com/Wwwht123/mios-flasher-ios). Credit for the
+  original iOS app and its protocol reverse-engineering work belongs to
+  its author.
+- Firmware and theme assets bundled into release IPAs at build time come
+  from ampm801031-ux / ninebot-tft-miui-firmware
+  (https://github.com/ampm801031-ux/ninebot-tft-miui-firmware) releases.
+  Those assets are not stored in this repository's Git history; each
+  release note states the upstream version and asset SHA-256 hashes.
+- The MIT license in LICENSE covers Boos4721's contributions to this
+  repository. Upstream code and assets remain under their respective
+  authors' rights.

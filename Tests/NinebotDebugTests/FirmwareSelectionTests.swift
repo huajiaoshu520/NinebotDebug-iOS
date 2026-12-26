@@ -752,3 +752,38 @@ final class FirmwareSelectionTests: XCTestCase {
         XCTAssertFalse(app.isIdleTimerDisabled)
     }
 }
+
+extension FirmwareSelectionTests {
+    @MainActor
+    func testReviewCancelClosesStatus() async throws {
+        let link = UpgradeHotspotStub()
+        let model = vehicle("1RDA", network: link.network)
+        model.requestWrite(.tftStock)
+        let prompt = try await waitForHotspotPrompt(model)
+        prompt.onCancel?()
+        try await waitUntilIdle(model)
+        XCTAssertEqual(link.events, ["read","join","leave"])
+        XCTAssertFalse(model.tftWiFiLinkState.isConnected, "User canceled, network left, status \(model.tftWiFiLinkState)")
+    }
+    @MainActor
+    func testReviewRejectJoinClearsChecking() async throws {
+        let link = UpgradeHotspotStub()
+        link.joinError = .userDenied
+        let model = vehicle("1RDA", network: link.network)
+        model.requestWrite(.tftStock)
+        try await waitUntilIdle(model)
+        if case .checking = model.tftWiFiLinkState { XCTFail("OS denied but UI is still checking") }
+    }
+    @MainActor
+    func testReviewSwitchedNetworkClearsGreenBadge() async throws {
+        let link = UpgradeHotspotStub()
+        link.verifyError = .differentNetwork
+        let model = vehicle("1RDA", network: link.network)
+        model.requestWrite(.tftStock)
+        let prompt = try await waitForHotspotPrompt(model)
+        prompt.onConfirm()
+        try await waitUntilIdle(model)
+        XCTAssertEqual(link.events, ["read","join","verify","leave"])
+        XCTAssertFalse(model.tftWiFiLinkState.isConnected, "Different network, still marked connected")
+    }
+}

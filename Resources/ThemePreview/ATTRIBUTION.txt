@@ -1,0 +1,8 @@
+The offline preview includes a modified copy of App/Resources/Simulator/vm.js
+from Boos4721/MiOSFlasher, revision 01a9b264980e38939a3c0d84fbe8e2543f125699.
+https://github.com/Boos4721/MiOSFlasher
+See the accompanying LICENSE and NOTICE for authorship and rights.
+
+Local changes limit package expansion and drawing work. The preview host uses
+the simulator's gear and power conventions from ThemeSimulatorBridge.swift.
+It uses only synthetic readings. Reference themes are not included here.

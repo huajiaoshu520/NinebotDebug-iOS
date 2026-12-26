@@ -36,6 +36,11 @@ struct DisOtaPlan {
         self.ranges = ranges
     }
 
+    func acknowledgedBytes(_ count: Int) -> Int {
+        guard count > 0, !ranges.isEmpty else { return 0 }
+        return ranges[min(count, ranges.count) - 1].upperBound
+    }
+
     func packet(_ index: Int) -> Data {
         let range = ranges[index]
         var chunk = firmware.slice(range.lowerBound, range.upperBound)

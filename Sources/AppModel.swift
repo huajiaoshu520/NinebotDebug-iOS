@@ -73,6 +73,86 @@ enum TftWriteTransport: String, Codable, CaseIterable {
     }
 }
 
+struct OtaTelemetry: Equatable {
+    var firmwareTitle: String = ""
+    var transportLabel: String = ""
+    var packetSize: Int = TftWiFiOta.packetSize
+    var totalBytes: Int = 0
+    var sentBytes: Int = 0
+    var packetIndex: Int = 0
+    var packetCount: Int = 0
+    var bytesPerSecond: Double = 0
+    var elapsedSeconds: TimeInterval = 0
+    var etaText: String = "计算中"
+    var percent: Int = 0
+
+    var hasData: Bool { totalBytes > 0 || packetCount > 0 }
+    var isVerifyingOnDash: Bool { packetCount > 0 && packetIndex >= packetCount && percent < 100 }
+
+    var formattedSentAndTotal: String {
+        guard totalBytes > 0 else { return "-" }
+        return "\(Self.formatBytes(sentBytes)) / \(Self.formatBytes(totalBytes))"
+    }
+
+    var formattedSpeed: String {
+        guard bytesPerSecond > 0 else { return "-" }
+        if bytesPerSecond >= 1_048_576 {
+            return String(format: "%.2f MB/s", bytesPerSecond / 1_048_576)
+        }
+        return String(format: "%.1f KB/s", bytesPerSecond / 1024)
+    }
+
+    var formattedElapsed: String {
+        let total = max(0, Int(elapsedSeconds.rounded(.down)))
+        return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+
+    static func formatBytes(_ bytes: Int) -> String {
+        if bytes >= 1_048_576 {
+            return String(format: "%.2f MB", Double(bytes) / 1_048_576)
+        }
+        if bytes >= 1024 {
+            return String(format: "%.1f KB", Double(bytes) / 1024)
+        }
+        return "\(bytes) B"
+    }
+}
+
+struct TftWiFiLatencyReport: Equatable {
+    let ssid: String
+    let host: String
+    let port: Int
+    let samples: [Int]
+    let attempts: Int
+    let testedAt: Date
+
+    var minMs: Int? { samples.min() }
+    var maxMs: Int? { samples.max() }
+    var avgMs: Int? {
+        guard !samples.isEmpty else { return nil }
+        return samples.reduce(0, +) / samples.count
+    }
+    var qualityLabel: String {
+        guard let avg = avgMs else { return "不可达" }
+        if avg < 30 { return "极佳" }
+        if avg < 80 { return "良好" }
+        if avg < 180 { return "一般" }
+        return "偏高"
+    }
+}
+
+enum TftWiFiLinkState: Equatable {
+    case idle
+    case checking(String)
+    case connected(ssid: String, host: String, report: TftWiFiLatencyReport?)
+    case failed(String)
+
+    var isConnected: Bool {
+        if case .connected = self { return true }
+        return false
+    }
+}
+
 struct AlertState: Identifiable {
     struct Action {
         let label: String
@@ -125,6 +205,12 @@ final class AppModel: ObservableObject {
     @Published var batteryProfile = BatteryProfileState()
     @Published var diagnosticReply = ""
     @Published var diagnosticStatus = ""
+    #if THEME_STORE
+    @Published var postFlash: PostFlashStatus?
+    var postFlashTask: Task<Void, Never>?
+    #else
+    private func cancelPostFlash(clear: Bool) {}
+    #endif
     private var sessionTask: Task<Void, Never>?
     private var displayRestore = DisplayRestore()
     var vehicleSession: VehicleSession? {
@@ -169,6 +255,7 @@ final class AppModel: ObservableObject {
             stopPowerPolling()
             displayCapEnabled = nil
             tftHotspotRecovery = nil
+            tftWiFiLinkState = .idle
         }
     }
 
@@ -179,7 +266,11 @@ final class AppModel: ObservableObject {
     }
     @Published var tftWriteTransport: TftWriteTransport = .wifi
     @Published var tftHotspotRecovery: TftHotspotRecovery?
+    @Published var tftWiFiLinkState: TftWiFiLinkState = .idle
     private var afterTftDismissal: (() -> Void)?
+    #if THEME_STORE
+    var awaitingThemeRetry = false
+    #endif
     @Published var checks: [String: String] = [:]
 
     // 操作
@@ -200,6 +291,7 @@ final class AppModel: ObservableObject {
     @Published var stage = ""
     @Published var progress: Double = 0
     @Published var progressDetail = ""
+    @Published var otaTelemetry = OtaTelemetry()
     @Published private(set) var logLines: [String] = []
     @Published private(set) var previousLogLines: [String] = []
     private let logStore: SessionLogStore?
@@ -214,12 +306,14 @@ final class AppModel: ObservableObject {
     private var otaLastAt: Date?
     private var otaLastPacket = 0
     private var otaMsPerPacket: Double = 0
+    private var disProgressPlan: DisOtaPlan?
+    private var otaLastUiUpdate: TimeInterval = 0
     @Published var selfTestOK: Bool?
 
     let client: VehicleBLEClient
-    private let keyStore = PairingKeyStore()
-    private var connectedDeviceID: UUID?
-    private var connectionGeneration = UUID()
+    let keyStore = PairingKeyStore()
+    var connectedDeviceID: UUID?
+    var connectionGeneration = UUID()
     private var writeRequestID = UUID()
     private var powerPollingTask: Task<Void, Never>?
 
@@ -308,6 +402,7 @@ final class AppModel: ObservableObject {
 
     func startScan(unfiltered: Bool? = nil) {
         guard !busy, !scanning else { return }
+        cancelPostFlash(clear: true)
         let unfiltered = unfiltered ?? UserDefaults.standard.bool(forKey: "ninebot.scanUnfiltered")
         scanning = true
         hits = []
@@ -317,11 +412,13 @@ final class AppModel: ObservableObject {
 
     func showScanner() {
         guard !busy else { return }
+        cancelPostFlash(clear: true)
         showScanSheet = true
     }
 
     func reconnectLast() {
         guard !busy else { return }
+        cancelPostFlash(clear: true)
         guard let id = lastDeviceID, !lastDeviceName.isEmpty else {
             alert = AlertState(title: "没有可重连的设备", message: "先扫描连接一次，之后就可以绕过扫描直连。")
             return
@@ -339,6 +436,7 @@ final class AppModel: ObservableObject {
 
     func connect(_ hit: ScanHit) {
         guard !busy else { return }
+        cancelPostFlash(clear: true)
         showScanSheet = false
         guard connectedDeviceID != hit.id else { return }
         resetConnection()
@@ -364,6 +462,7 @@ final class AppModel: ObservableObject {
 
     func disconnect() {
         guard !busy else { return }
+        cancelPostFlash(clear: true)
         client.disconnect()
         resetConnection()
         deviceTitle = "未连接"
@@ -382,6 +481,10 @@ final class AppModel: ObservableObject {
         connectedDeviceID = nil
         connectionGeneration = UUID()
         tftHotspotRecovery = nil
+        tftWiFiLinkState = .idle
+        #if THEME_STORE
+        awaitingThemeRetry = false
+        #endif
         connected = false
         authenticated = false
         interruptedWrite = nil
@@ -425,7 +528,12 @@ final class AppModel: ObservableObject {
 
     // MARK: - 认证
 
-    deinit { sessionTask?.cancel() }
+    deinit {
+        sessionTask?.cancel()
+        #if THEME_STORE
+        postFlashTask?.cancel()
+        #endif
+    }
 
     private func startSessionTasks() {
         sessionTask?.cancel()
@@ -450,7 +558,10 @@ final class AppModel: ObservableObject {
     }
 
     var canRunMaintenance: Bool {
-        vehicleSession != nil && isOperationIdle && confirm == nil && tftHotspotRecovery == nil
+        #if THEME_STORE
+        if awaitingThemeRetry || postFlash?.pending == true { return false }
+        #endif
+        return vehicleSession != nil && isOperationIdle && confirm == nil && tftHotspotRecovery == nil
             && afterTftDismissal == nil
     }
 
@@ -504,6 +615,7 @@ final class AppModel: ObservableObject {
 
     func loginWithSavedKey() {
         guard isOperationIdle else { return }
+        cancelPostFlash(clear: true)
         guard identity != nil, let device = connectedDeviceID else { return }
         let generation = connectionGeneration
         guard connected else {
@@ -543,6 +655,7 @@ final class AppModel: ObservableObject {
 
     func pair() {
         guard identity != nil, isOperationIdle else { return }
+        cancelPostFlash(clear: true)
         confirm = ConfirmState(
             title: "确认临时配对",
             message: "配对会更新车辆保存的 BLE 密钥，需要在 60 秒内按下车辆按键确认。成功后密钥保存在本机 Keychain。",
@@ -586,6 +699,7 @@ final class AppModel: ObservableObject {
 
     func forgetKey() {
         guard let device = connectedDeviceID else { return }
+        cancelPostFlash(clear: true)
         keyStore.delete(for: device)
         hasSavedKey = false
         refreshSavedKeys()
@@ -597,12 +711,14 @@ final class AppModel: ObservableObject {
     }
 
     func deleteSavedKey(_ key: SavedKey) {
+        cancelPostFlash(clear: true)
         keyStore.delete(for: key.id)
         if key.id == connectedDeviceID { hasSavedKey = false }
         refreshSavedKeys()
     }
 
     func deleteAllSavedKeys() {
+        cancelPostFlash(clear: true)
         keyStore.deleteAll()
         hasSavedKey = false
         refreshSavedKeys()
@@ -665,10 +781,16 @@ final class AppModel: ObservableObject {
     private func checkTftWiFiConnection(generation: UUID, manualHotspot: ManualTftHotspot?) {
         guard connected, authenticated, connectionGeneration == generation, !busy, !extraBusy, !throttleBusy else { return }
         extraBusy = true
+        tftWiFiLinkState = .checking("正在检查仪表 TCP 连接…")
         status = "正在检查 TFT Wi-Fi 连接…"
         appendLog("[TFT Wi-Fi] 开始检查 TCP 连接")
         Task { [self] in
-            defer { extraBusy = false }
+            defer {
+                if connectionGeneration == generation, case .checking = tftWiFiLinkState {
+                    tftWiFiLinkState = .idle
+                }
+                extraBusy = false
+            }
             var recoveryHotspot = manualHotspot?.info
             let log: (String) -> Void = { [weak self] text in
                 Task { @MainActor in
@@ -686,20 +808,27 @@ final class AppModel: ObservableObject {
                     recoveryHotspot = hotspot
                 }
                 guard connected, authenticated, connectionGeneration == generation else { return }
+                var elapsed = 0
                 try await TftWiFiNetwork.withHotspot(hotspot, mode: mode, onStage: log) {
                     guard self.connected, self.authenticated, self.connectionGeneration == generation else {
                         throw BLEError.message("蓝牙连接已改变，请重新认证后再检查")
                     }
+                    let start = ProcessInfo.processInfo.systemUptime
                     try await TftWiFiOTAClient().testConnection(host: hotspot.host, onStage: log)
+                    elapsed = max(1, Int((ProcessInfo.processInfo.systemUptime - start) * 1000))
                     try await TftWiFiNetwork.verifyCurrentHotspot(hotspot, allowing: mode.verification)
                 }
                 guard connected, authenticated, connectionGeneration == generation else { return }
+                let report = TftWiFiLatencyReport(ssid: hotspot.ssid, host: hotspot.host, port: Int(TftWiFiOta.tcpPort),
+                    samples: [elapsed], attempts: 1, testedAt: Date())
+                tftWiFiLinkState = .connected(ssid: hotspot.ssid, host: hotspot.host, report: report)
                 status = "TFT Wi-Fi TCP 已连通。未发送固件。"
                 appendLog("[TFT Wi-Fi] \(status)")
                 alert = AlertState(title: "TFT TCP 端口可达", message: status)
             } catch {
                 guard !(error is CancellationError), connected, authenticated, connectionGeneration == generation else { return }
                 status = error.localizedDescription
+                tftWiFiLinkState = .failed(status)
                 appendLog("[TFT Wi-Fi] 检查失败：\(status)")
                 if let hotspot = recoveryHotspot {
                     tftHotspotRecovery = TftHotspotRecovery(hotspot: hotspot, error: error, onContinue: { [weak self] verification in
@@ -858,6 +987,7 @@ final class AppModel: ObservableObject {
 
     func selectFirmwareProfile(_ target: FirmwareProfile) {
         guard isOperationIdle, profile != target else { return }
+        cancelPostFlash(clear: true)
         profile = target
         persistProfile()
         appendLog("[MODEL] 手动选择方案：\(target.rawValue)")
@@ -885,11 +1015,14 @@ final class AppModel: ObservableObject {
 
     // 按钮、首次确认和真正开始写入共用同一套检查。常规方案允许手选，专用包单独核对。
     func writeRestriction(_ kind: WriteKind) -> String? {
+        #if THEME_STORE
+        if postFlash?.pending == true { return "请等版本核对完成，或先停止自动核对。" }
+        #endif
         guard connected, authenticated, connectedDeviceID != nil, identity != nil else {
             return "请先连接车辆并完成 Encryption2 认证。"
         }
         guard selfTestOK == true else {
-            return "请在「关于」中运行协议自检，全部通过后才能写入。"
+            return "请在「设置」中运行协议自检，全部通过后才能写入。"
         }
         if kind == .customDIS || kind == .customTFT {
             guard let file = kind.isTFT ? customTFT : customDIS else {
@@ -1030,6 +1163,7 @@ final class AppModel: ObservableObject {
             return
         }
         guard validateWrite(kind), let writeSession = vehicleSession else { return }
+        cancelPostFlash(clear: true)
         // 同一个任务涵盖连接、确认、写入、断点重连、校验和重启请求。
         let screen = ScreenAwake()
         busy = true
@@ -1037,9 +1171,24 @@ final class AppModel: ObservableObject {
         writingFirmware = !preparingTFT
         progress = 0
         progressDetail = ""
+        otaTelemetry = OtaTelemetry(
+            firmwareTitle: kind.logTitle,
+            transportLabel: tftTransport == .wifi ? "Wi-Fi TCP \(TftWiFiOta.tcpPort)" : "蓝牙 BLE"
+        )
         stage = preparingTFT ? "正在连接仪表 Wi-Fi…" : "正在读取车辆电量…"
+        if preparingTFT {
+            tftWiFiLinkState = .checking("正在连接仪表 Wi-Fi 热点…")
+        }
         firmwareTask = Task { [self] in
+            #if THEME_STORE
+            let live = TransferLive()
+            #endif
             defer {
+                #if THEME_STORE
+                live.finish(success: false, message: "传输已停止")
+                #endif
+                if tftTransport == .wifi { tftWiFiLinkState = .idle }
+                disProgressPlan = nil
                 closeStopPrompt()
                 firmwareTask = nil
                 transferRecord = nil
@@ -1072,6 +1221,7 @@ final class AppModel: ObservableObject {
                 otaLastAt = nil
                 otaLastPacket = 0
                 otaMsPerPacket = 0
+                otaLastUiUpdate = 0
                 stage = "正在读取车辆电量…"
                 let connection = try await checkFirmwareWriteBattery(kind, selection: selection)
                 // 仅恢复刷写前确认开启的设置。状态未知时不代替用户开启。
@@ -1090,6 +1240,21 @@ final class AppModel: ObservableObject {
                 let firmware = try kind.loadData(profile: selection.profile,
                                                  customDIS: customDIS,
                                                  customTFT: customTFT)
+                let packetSize = TftWiFiOta.packetSize
+                let totalPackets = (firmware.count + packetSize - 1) / packetSize
+                otaTelemetry = OtaTelemetry(
+                    firmwareTitle: kind.logTitle,
+                    transportLabel: tftTransport == .wifi ? "Wi-Fi TCP \(TftWiFiOta.tcpPort)" : "蓝牙 BLE",
+                    packetSize: packetSize,
+                    totalBytes: firmware.count,
+                    sentBytes: 0,
+                    packetIndex: 0,
+                    packetCount: totalPackets,
+                    bytesPerSecond: 0,
+                    elapsedSeconds: 0,
+                    etaText: "计算中",
+                    percent: 0
+                )
                 let importedHash: String?
                 switch kind {
                 case .customDIS: importedHash = customDIS?.sha256
@@ -1104,6 +1269,9 @@ final class AppModel: ObservableObject {
                     self.transferRecord = record
                     self.resumeStore?.save(record, for: writeSession.serial)
                     self.canStopTFT = kind.isTFT
+                    #if THEME_STORE
+                    live.start(kind.isTFT ? "TFT 彩屏升级" : "DIS 仪表升级")
+                    #endif
                 }
                 let onFinalizing: @MainActor () -> Void = { [weak self] in self?.closeStopPrompt() }
                 let onStage: (String) -> Void = { [weak self] text in
@@ -1119,9 +1287,19 @@ final class AppModel: ObservableObject {
                         if self.transferRecord?.update(percent: percent) == true, let record = self.transferRecord {
                             self.resumeStore?.save(record, for: writeSession.serial)
                         }
+                        let nowTick = ProcessInfo.processInfo.systemUptime
+                        let isEdge = index <= 1 || index >= total || percent >= 100
+                        if !isEdge && (nowTick - self.otaLastUiUpdate) < 0.08 {
+                            return
+                        }
+                        self.otaLastUiUpdate = nowTick
                         let nextProgress = Double(percent) / 100
                         if self.progress != nextProgress { self.progress = nextProgress }
                         self.updateOTAETA(packetIndex: index, packetCount: total, percent: percent)
+                        #if THEME_STORE
+                        live.report(percent, index >= total ? "仪表校验中" : "正在写入",
+                                    detail: self.otaTelemetry.formattedSpeed + " · " + self.otaTelemetry.etaText)
+                        #endif
                     }
                 }
                 switch tftTransport {
@@ -1144,7 +1322,11 @@ final class AppModel: ObservableObject {
                 case nil:
                     try await client.writeDIS(firmware: firmware, profile: selection.profile,
                                               expectedConnection: connection, onTransferStart: onTransferStart,
-                                              onStage: onStage, onProgress: onProgress)
+                                              onPlan: { [weak self] plan in
+                                                  self?.disProgressPlan = plan
+                                                  self?.otaTelemetry.packetSize = plan.fast ? 224 : 128
+                                                  self?.otaTelemetry.packetCount = plan.packetCount
+                                              }, onStage: onStage, onProgress: onProgress)
                 }
             }
 
@@ -1170,6 +1352,8 @@ final class AppModel: ObservableObject {
                     try await upgradeNetwork.withHotspot(hotspot, mode, log) {
                         try checkTarget()
                         ScreenAwake.reapplyIfNeeded()
+                        self.tftWiFiLinkState = .checking("已加入热点，等待确认升级")
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
                         self.stage = "等待确认升级"
                         self.appendLog("[TFT Wi-Fi] 已核对热点，等待确认升级，尚未发送固件")
                         try await self.confirmAfterJoining("确认升级", message: wifiNotice, destructive: true,
@@ -1200,6 +1384,10 @@ final class AppModel: ObservableObject {
                 if displayRestore.schedule(after: writeSession, wasEnabled: restoreDisplay) {
                     appendLog("[F7] 刷写前表显修复已开启，同车重连并认证后将恢复")
                 }
+                #if THEME_STORE
+                live.finish(success: true, message: "传输完成，待核对版本")
+                schedulePostFlash(after: writeSession, kind: kind, profile: selection.profile)
+                #endif
             } catch where preparingTFT && (Task.isCancelled || error is CancellationError ||
                                            (error as? TftWiFiNetwork.JoinError) == .userDenied) {
                 stage = "已取消升级，未发送固件"
@@ -1265,6 +1453,7 @@ final class AppModel: ObservableObject {
             self.requestWrite(kind, transport: transport, manualHotspot: manualHotspot)
         }
         tftHotspotRecovery = nil
+        tftWiFiLinkState = .idle
     }
 
     func tftHotspotSheetDismissed() {
@@ -1309,7 +1498,17 @@ final class AppModel: ObservableObject {
         otaLastPacket = packetIndex
 
         if packetCount <= 0 || packetIndex >= packetCount {
-            progressDetail = "\(packetIndex)/\(packetCount) 包 · 100% · 预计剩余 00:00"
+            let elapsed = max(0.1, now.timeIntervalSince(otaStartedAt))
+            otaTelemetry.packetIndex = packetCount
+            otaTelemetry.packetCount = packetCount
+            otaTelemetry.sentBytes = otaTelemetry.totalBytes
+            otaTelemetry.elapsedSeconds = elapsed
+            otaTelemetry.bytesPerSecond = Double(otaTelemetry.totalBytes) / elapsed
+            otaTelemetry.etaText = percent >= 100 ? "00:00" : "车机校验中"
+            otaTelemetry.percent = percent
+            progressDetail = percent >= 100
+                ? "\(packetIndex)/\(packetCount) 包 · 100% · 预计剩余 00:00"
+                : "\(packetIndex)/\(packetCount) 包 · \(percent)% · 车机校验中"
             return
         }
         var msPerPacket = otaMsPerPacket
@@ -1324,6 +1523,22 @@ final class AppModel: ObservableObject {
             let remaining = max(0, msPerPacket * Double(packetCount - packetIndex))
             eta = Self.formatDuration(milliseconds: remaining)
         }
+        let elapsed = max(0.1, now.timeIntervalSince(otaStartedAt))
+        let sentBytes = disProgressPlan?.acknowledgedBytes(packetIndex)
+            ?? min(otaTelemetry.totalBytes, packetIndex * otaTelemetry.packetSize)
+        let speed: Double
+        if msPerPacket > 0 {
+            speed = Double(sentBytes) / Double(max(1, packetIndex)) / (msPerPacket / 1000.0)
+        } else {
+            speed = Double(sentBytes) / elapsed
+        }
+        otaTelemetry.packetIndex = packetIndex
+        otaTelemetry.packetCount = packetCount
+        otaTelemetry.sentBytes = sentBytes
+        otaTelemetry.elapsedSeconds = elapsed
+        otaTelemetry.bytesPerSecond = speed
+        otaTelemetry.etaText = eta
+        otaTelemetry.percent = percent
         progressDetail = "\(packetIndex)/\(packetCount) 包 · \(percent)% · 预计剩余 \(eta)"
     }
 

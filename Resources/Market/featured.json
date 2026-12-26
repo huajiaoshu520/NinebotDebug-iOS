@@ -1,0 +1,72 @@
+[
+  {
+    "id": "bmw_id6_compat",
+    "name": "BMW iD6 · 双指针",
+    "description": "双指针跟随仪表数据。已通过八槽模拟接收和切换测试。",
+    "author": "NinebotDebug",
+    "version": "V27",
+    "size": 150308,
+    "sha256": "81cd7e60c829c80540c62545402a9188a1f177f600448c63eecdef5cbb1a4b92",
+    "crc32": "0xa5e8ffc4",
+    "preview": "",
+    "download": "BMW_iD6_V27_Compat.ntm",
+    "firmware": "八槽兼容版",
+    "license": "本地兼容副本"
+  },
+  {
+    "id": "bmw_id8",
+    "name": "BMW iD8",
+    "description": "适用于支持对应绘图指令的仪表。旧版八槽固件仅可在手机预览。",
+    "author": "ampm801031-ux",
+    "version": "1.7.0",
+    "size": 961528,
+    "sha256": "ba476951b4cdb0fc5dbadf4d528b89354e91f66129dd672a3a47207de6c5fc71",
+    "crc32": "0x098a8788",
+    "preview": "",
+    "download": "bmw_id8.ntm",
+    "firmware": "1.7.0",
+    "license": "请遵守原项目的使用条款。"
+  },
+  {
+    "id": "eva_system01",
+    "name": "EVA System 01",
+    "description": "适用于支持对应绘图指令的仪表。旧版八槽固件仅可在手机预览。",
+    "author": "ampm801031-ux",
+    "version": "1.7.0",
+    "size": 473620,
+    "sha256": "e80ea5e6d96458d6ef809e499b2cd52168902905ed93574c370896fc480f5860",
+    "crc32": "0x6ecdd182",
+    "preview": "",
+    "download": "eva_system01.ntm",
+    "firmware": "1.7.0",
+    "license": "请遵守原项目的使用条款。"
+  },
+  {
+    "id": "ktm_track_big",
+    "name": "KTM Track Big",
+    "description": "适用于支持对应绘图指令的仪表。旧版八槽固件仅可在手机预览。",
+    "author": "ampm801031-ux",
+    "version": "1.7.0",
+    "size": 495280,
+    "sha256": "422d723a6f079c358e5a325cbe1919559d1780c13b4090e8a6d898f03e87c565",
+    "crc32": "0xdadd07ba",
+    "preview": "",
+    "download": "ktm_track_big.ntm",
+    "firmware": "1.7.0",
+    "license": "请遵守原项目的使用条款。"
+  },
+  {
+    "id": "xiaomi_os",
+    "name": "Xiaomi OS",
+    "description": "适用于支持对应绘图指令的仪表。旧版八槽固件仅可在手机预览。",
+    "author": "ampm801031-ux",
+    "version": "1.7.0",
+    "size": 868600,
+    "sha256": "6bfce2b6486d51de5bfbf761a129de78b257e4d16bc8621b65090e365d2e3868",
+    "crc32": "0x9afa6cad",
+    "preview": "",
+    "download": "xiaomi_os.ntm",
+    "firmware": "1.7.0",
+    "license": "请遵守原项目的使用条款。"
+  }
+]

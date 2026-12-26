@@ -9,6 +9,9 @@ struct TftManualHotspotView: View {
     let localNetworkDenied: Bool
     let onContinue: (TftWiFiNetwork.HotspotVerification) -> Void
     let onUseBluetooth: (() -> Void)?
+    #if THEME_STORE
+    var themeAction: String? = nil
+    #endif
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -43,16 +46,26 @@ struct TftManualHotspotView: View {
                     Text("打开系统「设置」里的「无线局域网」，连接上面显示的仪表热点后返回。")
                 }
                 Section {
-                    Button(verification == nil ? "已连接，检查热点" : "正在检查热点") { verify() }
+                    #if THEME_STORE
+                    if let themeAction {
+                        Text("本次操作为「\(themeAction)」。请保持车辆停稳和接收页面打开。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    #endif
+                    Button(verification == nil
+                           ? "已连接，检查热点"
+                           : "正在检查热点") { verify() }
                         .disabled(verification != nil)
                     if let verificationError {
                         Text(verificationError.localizedDescription)
                             .font(.footnote).foregroundStyle(.secondary)
                         if verificationError == .ssidUnavailable {
                             locationActions
-                            Text("请在系统设置中核对带勾的 Wi-Fi 名称与上方完全一致。选错热点可能把固件发给另一台仪表。")
+                            Text("请在系统设置中核对带勾的 Wi-Fi 名称与上方完全一致。选错热点可能把文件发给另一台仪表。")
                                 .font(.footnote).foregroundStyle(.secondary)
-                            Button("我已在设置里核对热点，继续") { verify(allowing: .userConfirmedSSID) }
+                            Button("我已在设置里核对热点，继续") {
+                                verify(allowing: .userConfirmedSSID)
+                            }
                                 .disabled(verification != nil)
                         }
                     }

@@ -960,6 +960,7 @@ final class VehicleBLEClient: NSObject {
         profile: FirmwareProfile,
         expectedConnection: UUID,
         onTransferStart: @escaping @MainActor () -> Void = {},
+        onPlan: @escaping @MainActor (DisOtaPlan) -> Void = { _ in },
         onStage: @escaping (String) -> Void,
         onProgress: @escaping (Int, Int, Int) -> Void
     ) async throws {
@@ -989,6 +990,7 @@ final class VehicleBLEClient: NSObject {
         defer { queue.sync { busy = false } }
 
         let checksum = ninebotIapChecksum(firmware)
+        await onPlan(plan)
         let packetCount = plan.packetCount
         onStage("DIS OTA：\(plan.mode)，IAP BEGIN，size=\(firmware.count)，packets=\(packetCount)")
 

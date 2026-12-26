@@ -1,0 +1,146 @@
+name: NinebotDebug
+options:
+  bundleIdPrefix: com.reawork
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+  developmentLanguage: zh-Hans
+  groupSortPosition: top
+
+settings:
+  base:
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) THEME_STORE"
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "2.9.1"
+    CURRENT_PROJECT_VERSION: "131"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    SWIFT_STRICT_CONCURRENCY: minimal
+
+targets:
+  NinebotDebug:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    dependencies:
+      - target: TransferWidget
+        embed: true
+    sources:
+      - path: Sources
+      - path: Resources/Market
+        type: folder
+        buildPhase: resources
+      - path: Resources/ThemePreview
+        type: folder
+        buildPhase: resources
+      - path: Resources/Assets.xcassets
+      - path: Resources/ShopNames/zh-Hans.lproj
+        buildPhase: resources
+      - path: Resources/ShopNames/en.lproj
+        buildPhase: resources
+      - path: Resources/BMW_iD6_V27_Compat.ntm
+        buildPhase: resources
+      - path: Resources/splash-logo.png
+        buildPhase: resources
+      - path: Resources/Firmware
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.reawork.tftpatcher.shop
+        PRODUCT_NAME: NinebotDebug
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: Resources/NinebotDebug.entitlements
+    info:
+      path: Resources/ShopNames/Info.plist
+      properties:
+        CFBundleDisplayName: No.9商店
+        CFBundleDevelopmentRegion: zh-Hans
+        CFBundleLocalizations:
+          - zh-Hans
+          - en
+        CFBundleName: NinebotDebug
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSRequiresIPhoneOS: true
+        NSSupportsLiveActivities: true
+        NSBluetoothAlwaysUsageDescription: 需要蓝牙来扫描并连接九号电动车仪表，完成认证与固件写入。
+        UIBackgroundModes:
+          - bluetooth-central
+        NSBluetoothPeripheralUsageDescription: 需要蓝牙来连接九号电动车仪表。
+        NSLocalNetworkUsageDescription: 用于连接九号仪表热点并通过 Wi-Fi 上传仪表主题或写入彩屏 TFT 固件。
+        NSLocationWhenInUseUsageDescription: 手动连接仪表热点时，iOS 要求定位授权才能提供当前 Wi-Fi 名称。App 只核对热点名称，不读取位置坐标。
+        NSLocationTemporaryUsageDescriptionDictionary:
+          TftHotspotSSID: 临时允许精确位置可让 App 核对当前 Wi-Fi 是否为仪表热点。App 不读取位置坐标。
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIRequiredDeviceCapabilities:
+          - bluetooth-le
+        UIApplicationSupportsIndirectInputEvents: true
+        UIViewControllerBasedStatusBarAppearance: true
+
+  TransferWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.2"
+    sources:
+      - path: Widget
+        excludes:
+          - Info.plist
+      - path: Sources/Transfer/TransferAttributes.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.reawork.tftpatcher.shop.transfer
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        CODE_SIGN_STYLE: Automatic
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: 九号传输
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+
+  NinebotDebugTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: Tests/NinebotDebugTests
+        excludes:
+          - "Fixtures/**"
+      # 整个目录按文件夹引用拷进测试包：参考帧序列在包内是 Fixtures/wifi_ota_golden.json
+      - path: Tests/NinebotDebugTests/Fixtures
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - target: NinebotDebug
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.reawork.tftpatcher.shop.tests
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  NinebotDebug:
+    build:
+      targets:
+        NinebotDebug: all
+        NinebotDebugTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        # 回环测试要占端口，几个测试目标之间不并行
+        - name: NinebotDebugTests
+          parallelizable: false
+          randomExecutionOrder: false
+    archive:
+      config: Release

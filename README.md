@@ -6,6 +6,33 @@ SwiftUI 界面 + CoreBluetooth，协议层（Encryption2 / TEA / IAP）与 Java 
 > ⚠️ 这是会写车辆固件的工具。刷错板型、写错包或中途断电都可能让仪表无法启动。
 > 请只在自有车辆、可回滚的前提下使用，并遵守当地关于电动自行车限速的法规。
 
+## Build 131 的两种安装包
+
+三标签界面基于 [swaggyleo 提交的 PR #15](https://github.com/huajiaoshu520/NinebotDebug-iOS/pull/15) 适配。感谢贡献。
+
+| 安装包 | 应用标识 | 功能 |
+| --- | --- | --- |
+| 常规版 | `com.reawork.tftpatcher` | 新的刷机、调校、设置三个标签，沿用 Build 130 传输流程和内置固件 |
+| 商店版 | `com.reawork.tftpatcher.shop` | 加入主题市场、交互预览、传输实时活动、刷后回读版本和仪表存储管理 |
+
+商店版可与常规版并存。应用标识不同，首次安装需要在商店版内单独完成车辆认证。两个包均需自行签名。商店版重签时请保留并签署 TransferWidget 扩展。实时活动需要支持该功能的系统和授权，灵动岛还需机型支持，应用内仍有进度显示。传输时请保持前台。
+
+在 macOS 安装 Xcode 与 XcodeGen 后，在项目根目录运行 `./scripts/build-public-pair.sh`，两个未签名 IPA 输出到 `build/unsigned/`。脚本只在本地打包，遇到同名文件会停止。单独生成商店版工程可用 `xcodegen generate --spec project-shop.yml`，切回常规版用 `xcodegen generate`。两种配置公用源码，只有商店版启用 THEME_STORE。
+
+### 发布与下载
+
+常规版和商店版共用一个 GitHub Release。两版的「更新」按钮都打开该发布页。下载时，原常规版用户选择 `NinebotDebug-iOS-<版本>-build<构建号>-unsigned.ipa`，商店版用户选择文件名以 `-shop-unsigned.ipa` 结尾的附件。
+
+发布时同步更新两份工程配置的版本和构建号，在同一份草稿里上传两份已校验的 IPA。两份附件均与本地 SHA-256 一致后再公开。保留历史版本和原有附件。本地测试包、独立测试固件不放入发布附件。
+
+### 主题的使用范围
+
+从「刷机 → 主题市场与上传」进入。可离线预览内置的 BMW iD6 兼容主题和 Pure Minimal，也可从[社区目录](https://github.com/Boos4721/MiOSFlasher/tree/main/themes)及[参考主题源](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware/releases/tag/v1.7.0)按需下载。下载时校验文件长度、SHA-256、CRC32 和 NTM1 格式。预览使用模拟数据，不能证明仪表能运行这个主题。作者及条款见主题详情、Resources/Market 和 Resources/ThemePreview。
+
+上传需要支持八槽协议的仪表。请停车挂 P 挡，在仪表「设置 → 接收主题」按右键，在 App 核对热点后确认上传。原厂固件或仅有小窗开关的固件无法接收主题。App 会根据接收端握手结果阻止已知不支持的主题。主题上传只更新槽位，不会刷入 TFT 固件。删除正在使用的槽位前请先切换主题。仪表不支持存储统计时只显示槽位用量，不估算剩余容量。
+
+传输完成约 45 秒后，商店版会尝试读取原车对应板卡的版本。版本不明、自选文件、仅有转报值或读取失败时提示手动核实。版本一致也无法证明同版本的修改已生效。
+
 ## 目录结构
 
 ```

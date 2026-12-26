@@ -11,7 +11,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "2.9.1"
-    CURRENT_PROJECT_VERSION: "130"
+    CURRENT_PROJECT_VERSION: "131"
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     SWIFT_STRICT_CONCURRENCY: minimal
 
@@ -22,6 +22,19 @@ targets:
     deploymentTarget: "15.0"
     sources:
       - path: Sources
+        excludes:
+          - "Market/**"
+          - "ThemePreview/**"
+          - "PostFlash/**"
+          - "Transfer/**"
+          - "Widget/**"
+          - "NTM/**"
+          - "UI/Theme*.swift"
+          - "UI/Market*.swift"
+          - "UI/NTM*.swift"
+          - "WiFi/MTH*.swift"
+          - "WiFi/NTM*.swift"
+          - "WiFi/Theme*.swift"
       - path: Resources/Assets.xcassets
       - path: Resources/zh-Hans.lproj
         buildPhase: resources
@@ -78,6 +91,13 @@ targets:
       - path: Tests/NinebotDebugTests
         excludes:
           - "Fixtures/**"
+          - "Market*Tests.swift"
+          - "MTH*Tests.swift"
+          - "NTM*Tests.swift"
+          - "PostFlash*Tests.swift"
+          - "Theme*Tests.swift"
+          - "Transfer*Tests.swift"
+          - "Widget*Tests.swift"
       # 整个目录按文件夹引用拷进测试包：参考帧序列在包内是 Fixtures/wifi_ota_golden.json
       - path: Tests/NinebotDebugTests/Fixtures
         type: folder
