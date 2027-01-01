@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generation": 15613,
+  "generation": 15614,
   "entries": [
     {
       "version": "601",
@@ -530,15 +530,15 @@
     },
     {
       "kind": "mmax2TftMarket8_262",
-      "size": 4137672,
-      "file": "MMAX2_110P_TFT_v2.6.2_card_toggle_RAW159_G15613_Market8_QEMU.bin",
+      "size": 4139360,
+      "file": "MMAX2_110P_TFT_v2.6.2_card_toggle_RAW159_G15614_Market8_QEMU.bin",
       "version": "2.6.2",
       "profile": "Mmax2 110P",
       "thirdParty": true,
-      "label": "MMAX2 110P · TFT v2.6.2 · 八槽主题上传＋投屏小窗开关 · MKT2 RAW 真彩主表＋真彩子页（目录 15613，J9，优化专用页面内存、文件管理和异常读数处理，仅 QEMU 验证，实车未验证，测试版）",
-      "sha256": "8dc8743fe8f3675adfcc1b182fa70ee19ecfda2f551faad8f5a106dd5350d57e",
+      "label": "MMAX2 110P · TFT v2.6.2 · 八槽主题上传＋投屏小窗开关 · MKT2 RAW 真彩主表＋真彩子页（目录 15614，J10，优化画布内存，支持主题目录单文件清理及未引用 A/B 副本回收，仅 QEMU 验证，实车未验证，测试版）",
+      "sha256": "fce240df3a41cf6c1bddd4e87f34f3e2d20a34c567e26a10031927506206c1ad",
       "history": false,
-      "revision": "82eb626375eb7de42883f031d70f200cb43d4ac1",
+      "revision": "b42066d5e5751f3e1d3a123421463dbd0634b1dc",
       "build": 159
     },
     {
@@ -566,16 +566,16 @@
       "revision": "e3cd7fc146bce2d2cb1d1029e96bee7d224ba853"
     },
     {
-      "size": 4189176,
+      "size": 4191536,
       "thirdParty": true,
-      "sha256": "d2cc6497b960ca1e9208ac638295475757413b0d987e79e7b6ae6819c33e1681",
+      "sha256": "984165e14d6317d3c2a6eedf36ff7d2b2abeb9802f904da19ab071783b692c1a",
       "kind": "mmax2TftMarket8_257",
-      "file": "MMAX2_110P_TFT_v2.5.17_M3_95C_ref_card_toggle_RAW159_G15613_Market8_QEMU.bin",
+      "file": "MMAX2_110P_TFT_v2.5.17_M3_95C_ref_card_toggle_RAW159_G15614_Market8_QEMU.bin",
       "profile": "Mmax2 110P",
-      "label": "MMAX2 110P · TFT v2.5.17 · 八槽主题上传＋投屏小窗开关 · MKT2 RAW 真彩主表＋真彩子页（目录 15613，J9，优化专用页面内存、文件管理和异常读数处理，仅 QEMU 验证，实车未验证，M3 95C 参考测试版）",
+      "label": "MMAX2 110P · TFT v2.5.17 · 八槽主题上传＋投屏小窗开关 · MKT2 RAW 真彩主表＋真彩子页（目录 15614，J10，优化画布内存，支持主题目录单文件清理及未引用 A/B 副本回收，修正关机充电圆环色差，仅 QEMU 验证，实车未验证，M3 95C 参考测试版）",
       "version": "2.5.17",
       "history": true,
-      "revision": "82eb626375eb7de42883f031d70f200cb43d4ac1",
+      "revision": "b42066d5e5751f3e1d3a123421463dbd0634b1dc",
       "build": 159
     },
     {
